@@ -1,7 +1,11 @@
 import { AttestationSigner } from "../../src/certification/attestation.js";
 import { BadgeIssueService } from "../../src/certification/issue-service.js";
 import { PolicyService } from "../../src/certification/policy-service.js";
-import { BadgeVerificationService } from "../../src/certification/verification-service.js";
+import {
+  BadgeVerificationService,
+  HEAD_CACHE_TTL_MS,
+  HEAD_FAILURE_CACHE_TTL_MS,
+} from "../../src/certification/verification-service.js";
 import { StaticAnalysisService } from "../../src/analysis/service.js";
 import type { StoredBadge } from "../../src/db/repository.js";
 import {
@@ -217,5 +221,54 @@ describe("stored proof verification", () => {
       () => fixture.nowValue,
     );
     expect(await service.getAndVerify(`0x${"00".repeat(32)}`)).toBeNull();
+  });
+
+  it("looks up the repository HEAD once per cache window however often a badge is verified", async () => {
+    const fixture = await issuedFixture();
+    let nowMs = fixture.nowValue.getTime();
+    const service = new BadgeVerificationService(
+      fixture.repository,
+      fixture.sourceProvider,
+      fixture.config,
+      () => new Date(nowMs),
+    );
+    const callsBefore = fixture.sourceProvider.headCalls;
+    const results = await Promise.all(Array.from({ length: 25 }, () => service.verify(fixture.badge)));
+    expect(results.every((result) => result.status === "VALID")).toBe(true);
+    expect(fixture.sourceProvider.headCalls - callsBefore).toBe(1);
+
+    // A push inside the window is noticed once the window ends.
+    fixture.sourceProvider.head = "f".repeat(40);
+    nowMs += HEAD_CACHE_TTL_MS - 1;
+    expect((await service.verify(fixture.badge)).status).toBe("VALID");
+    nowMs += 1;
+    expect((await service.verify(fixture.badge)).status).toBe("STALE");
+    expect(fixture.sourceProvider.headCalls - callsBefore).toBe(2);
+
+    // A fresh lookup can be forced, and it refreshes the cache for later callers.
+    fixture.sourceProvider.head = fixture.badge.report.commitSha;
+    expect((await service.verify(fixture.badge)).status).toBe("STALE");
+    expect((await service.verify(fixture.badge, { freshHead: true })).status).toBe("VALID");
+    expect((await service.verify(fixture.badge)).status).toBe("VALID");
+    expect(fixture.sourceProvider.headCalls - callsBefore).toBe(3);
+  });
+
+  it("retries a failed HEAD lookup sooner than a successful one", async () => {
+    const fixture = await issuedFixture();
+    let nowMs = fixture.nowValue.getTime();
+    const service = new BadgeVerificationService(
+      fixture.repository,
+      fixture.sourceProvider,
+      fixture.config,
+      () => new Date(nowMs),
+    );
+    const workingHead = fixture.sourceProvider.head;
+    fixture.sourceProvider.head = null;
+    expect((await service.verify(fixture.badge)).status).toBe("UNVERIFIED");
+    fixture.sourceProvider.head = workingHead;
+    nowMs += HEAD_FAILURE_CACHE_TTL_MS - 1;
+    expect((await service.verify(fixture.badge)).status).toBe("UNVERIFIED");
+    nowMs += 1;
+    expect((await service.verify(fixture.badge)).status).toBe("VALID");
   });
 });

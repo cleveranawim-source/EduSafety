@@ -2,7 +2,7 @@ import type { AppConfig } from "../config.js";
 import { canonicalHash, canonicalJson } from "../lib/canonical-json.js";
 import type { RepositorySourceProvider } from "../github/client.js";
 import type { CertificationRepository, StoredBadge } from "../db/repository.js";
-import type { CertificationPayload, VerificationStatus } from "../domain/types.js";
+import type { CertificationPayload, RepositorySnapshot, VerificationStatus } from "../domain/types.js";
 import { verifyAttestationSignature } from "./attestation.js";
 import { calculateCriteriaHash, calculatePolicyHash, signedCriteriaFromResults } from "./policy.js";
 
@@ -36,7 +36,26 @@ function rebuildPayload(badge: StoredBadge): CertificationPayload {
   };
 }
 
+// 공개 검증·SVG 요청은 로그인 없이 누구나 반복할 수 있고, 요청마다 GitHub API 를 두 번 부른다.
+// 캐시가 없으면 README 에 붙은 인증마크 조회나 단순 반복 요청만으로 서버의 GitHub 한도가 바닥나
+// 모든 인증이 UNVERIFIED 로 보이고 새 발급도 막힌다. 저장소별 HEAD 를 짧게 기억해 호출을 묶는다.
+export const HEAD_CACHE_TTL_MS = 60_000;
+export const HEAD_FAILURE_CACHE_TTL_MS = 10_000;
+const HEAD_CACHE_MAX_ENTRIES = 1_024;
+
+interface HeadCacheEntry {
+  readonly lookup: Promise<string | null>;
+  expiresAt: number;
+}
+
+export interface VerifyOptions {
+  /** 기억해 둔 HEAD 를 쓰지 않고 지금 다시 확인한다 (방금 발급한 인증의 첫 응답용). */
+  readonly freshHead?: boolean;
+}
+
 export class BadgeVerificationService {
+  readonly #headCache = new Map<number, HeadCacheEntry>();
+
   public constructor(
     private readonly repository: CertificationRepository,
     private readonly sourceProvider: RepositorySourceProvider,
@@ -50,7 +69,39 @@ export class BadgeVerificationService {
     return this.verify(badge);
   }
 
-  public async verify(badge: StoredBadge): Promise<VerificationResult> {
+  #currentHead(repository: RepositorySnapshot, fresh: boolean): Promise<string | null> {
+    const nowMs = this.now().getTime();
+    const cached = this.#headCache.get(repository.repositoryId);
+    if (!fresh && cached !== undefined && cached.expiresAt > nowMs) return cached.lookup;
+
+    this.#headCache.delete(repository.repositoryId);
+    while (this.#headCache.size >= HEAD_CACHE_MAX_ENTRIES) {
+      const oldest = this.#headCache.keys().next();
+      if (oldest.done) break;
+      this.#headCache.delete(oldest.value);
+    }
+    const entry: HeadCacheEntry = {
+      // 진행 중인 조회도 함께 쓴다 — 같은 저장소에 동시에 온 요청이 GitHub 를 한 번만 부른다.
+      lookup: this.sourceProvider.getDefaultBranchHead(repository).then(
+        (head) => {
+          // 확인 실패는 더 짧게 기억한다 (일시 장애가 풀리면 곧 다시 확인).
+          if (head === null) entry.expiresAt = Math.min(entry.expiresAt, nowMs + HEAD_FAILURE_CACHE_TTL_MS);
+          return head;
+        },
+        (error: unknown) => {
+          if (this.#headCache.get(repository.repositoryId) === entry) {
+            this.#headCache.delete(repository.repositoryId);
+          }
+          throw error;
+        },
+      ),
+      expiresAt: nowMs + HEAD_CACHE_TTL_MS,
+    };
+    this.#headCache.set(repository.repositoryId, entry);
+    return entry.lookup;
+  }
+
+  public async verify(badge: StoredBadge, options: VerifyOptions = {}): Promise<VerificationResult> {
     const invalid = (reason: string): VerificationResult => ({
       status: "INVALID",
       integrityValid: false,
@@ -139,7 +190,7 @@ export class BadgeVerificationService {
         reason: "인증 유효기간이 지났습니다.",
       };
     }
-    const currentHead = await this.sourceProvider.getDefaultBranchHead(badge.report.repository);
+    const currentHead = await this.#currentHead(badge.report.repository, options.freshHead === true);
     if (currentHead === null) {
       return {
         status: "UNVERIFIED",
