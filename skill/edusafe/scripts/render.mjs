@@ -427,7 +427,12 @@ export function validateReport(report, items, contract, scan = null) {
   // secretValue 규칙의 문서 hit 은 판정 근거로 그대로 쓰므로(REQ-7.15) 각주 집계에서 뺀다.
   if (scan && Array.isArray(scan.hits) && report.summary && typeof report.summary === 'object') {
     const secretRules = new Set(scanRules.filter((r) => r.secretValue).map((r) => r.id))
-    const want = scan.hits.filter((h) => h.documentation && !secretRules.has(h.rule)).length
+    // REQ-9.10 — 인용 상한에 걸려 hits 에 없는 건수도 센다 (hits_truncated 의 total - kept).
+    const counted = (h) => h.documentation && !secretRules.has(h.rule)
+    const omitted = (Array.isArray(scan.hits_truncated) ? scan.hits_truncated : [])
+      .filter(counted)
+      .reduce((sum, t) => sum + (t.total - t.kept), 0)
+    const want = scan.hits.filter(counted).length + omitted
     if (report.summary.documentation_hits !== want) {
       errors.push(`summary.documentation_hits: scan.json 재계산 값과 다릅니다 (보고서 ${report.summary.documentation_hits} · 재계산 ${want})`)
     }

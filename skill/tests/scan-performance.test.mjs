@@ -11,7 +11,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { describe, it, expect, afterAll } from 'vitest'
 import { rules, projectRules } from '../edusafe/rules/scan-rules.mjs'
-import { maskSecrets, maskLine, scanProject } from '../edusafe/scripts/scan.mjs'
+import { maskSecrets, maskLine, scanProject, totalHits, MAX_HITS_PER_RULE_FILE } from '../edusafe/scripts/scan.mjs'
 
 const elapsedMs = (run) => {
   const started = performance.now()
@@ -114,7 +114,12 @@ describe('스캐너 전체 성능', () => {
       let result
       const ms = elapsedMs(() => { result = scanProject(root) })
       expect(ms, `${count}건에 ${ms.toFixed(0)}ms`).toBeLessThan(budgetMs)
-      expect(result.hits.filter((h) => h.rule === 'rrn-data')).toHaveLength(count)
+      // 인용은 상한까지만, 건수는 전부 (REQ-9.10)
+      expect(result.hits.filter((h) => h.rule === 'rrn-data')).toHaveLength(Math.min(count, MAX_HITS_PER_RULE_FILE))
+      expect(result.hits_truncated).toContainEqual({
+        rule: 'rrn-data', file: 'data/students.json', total: count, kept: MAX_HITS_PER_RULE_FILE, documentation: false,
+      })
+      expect(totalHits(result)).toBeGreaterThanOrEqual(count)
     }
   })
 
@@ -149,7 +154,7 @@ describe('긴 줄의 snippet', () => {
   const hits = scanProject(root).hits.filter((h) => h.rule === 'rrn-data')
 
   it('hit 마다 자기 위치 주변 200자를 인용한다', () => {
-    expect(hits).toHaveLength(count)
+    expect(hits).toHaveLength(MAX_HITS_PER_RULE_FILE)
     hits.forEach((hit, i) => {
       expect(hit.snippet.length).toBeLessThanOrEqual(200)
       // 창은 hit 앞 40자에서 시작한다 — 같은 기록의 이름이 그 안에 있다

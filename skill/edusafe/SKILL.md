@@ -77,6 +77,8 @@ node <이 스킬 폴더>/scripts/scan.mjs <프로젝트 루트> <staging 폴더>
 
 `scan.json` 에는 검사한 파일별 `{path, sha256}`, 건너뛴 파일과 사유, 규칙별 hit 이 기록된다. 시크릿 인용은 저장 전에 마스킹된다.
 
+같은 파일에서 같은 규칙의 hit 은 20건까지만 `hits` 에 인용된다. 넘친 조합은 `hits_truncated` 에 `{rule, file, total, kept, documentation}` 으로 남는다 — `total` 이 실제 건수다. 건수를 말하거나 셀 때는 `hits` 의 개수가 아니라 `total` 을 쓴다. 인용되지 않은 hit 을 확인해야 하면 그 파일을 직접 읽는다.
+
 Node 가 없으면 에이전트가 직접 스캔하고 `coverage.scanner.status = "agent-fallback"` 으로 기록한다. **이때 부재 증명 항목은 pass 할 수 없다.**
 
 ### 2단계 — git 히스토리
@@ -180,6 +182,8 @@ node <이 스킬 폴더>/scripts/render.mjs <staging 폴더>
 
 - **시크릿 계열 규칙**(`secretValue` 플래그)의 hit 은 `documentation: true` 여도 그대로 판정 근거로 쓴다. README 에 진짜 키를 적는 사고는 실제로 흔하다.
 - **그 외 규칙**의 hit 이 `documentation: true` 면 판정 근거로 쓰지 않는다. 다만 집계에서 조용히 사라지지 않게 보고서에 "문서에서 발견(참고)"으로 별도 표시하고 그 건수를 요약에 남긴다.
+
+이 건수(`summary.documentation_hits`)에는 인용 상한에 걸려 `hits_truncated` 에만 남은 것(`documentation: true` 이고 시크릿 계열이 아닌 조합의 `total - kept`)도 더한다.
 
 ### 중요도 조정 (effective_severity)
 

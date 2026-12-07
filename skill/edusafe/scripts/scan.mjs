@@ -25,6 +25,11 @@ const MAX_BYTES = 2 * 1024 * 1024
 const SNIPPET_MAX = 200
 const SNIPPET_LEAD = 40
 
+// REQ-9.10 — 같은 파일에서 같은 규칙의 hit 은 여기까지만 인용한다. 넘친 건수는 버리지 않고
+// hits_truncated 에 남긴다. 상한이 없으면 학생 기록 수만 건이 든 데이터 파일 하나가 scan.json 을
+// 수십 MB 로 만들어, 그것을 읽어 판정해야 하는 에이전트가 읽지 못한다.
+export const MAX_HITS_PER_RULE_FILE = 20
+
 // REQ-9.5·REQ-9.9 — 마스킹 대상 판정은 이 함수 한 곳에서만 한다.
 // 규칙마다 손으로 확인하면 secretValue 만 붙이고 maskSecret 을 빠뜨린 규칙이
 // 시크릿 원문을 scan.json 에 그대로 남긴다.
@@ -280,6 +285,15 @@ export function scanProject(root) {
   const activeProject = projectRules.filter(inStack)
 
   const hits = []
+  // REQ-9.10 — 인용 상한을 넘은 (규칙, 파일) 조합과 실제 건수
+  const truncated = []
+  const noteTruncated = (rule, file, total) => {
+    if (total <= MAX_HITS_PER_RULE_FILE) return
+    truncated.push({
+      rule: rule.id, file, total, kept: MAX_HITS_PER_RULE_FILE,
+      documentation: isDocumentation(file),
+    })
+  }
 
   for (const file of files) {
     // spec §9 — 패턴 규칙은 파일을 "한 줄씩" 훑는다.
@@ -299,6 +313,7 @@ export function scanProject(root) {
       if (file.minified && !rule.scanMinified) continue
 
       const re = new RegExp(rule.pattern.source, rule.pattern.flags)
+      let total = 0
       for (let n = 0; n < lines.length; n++) {
         const text = lines[n]
         if (rule.excludeLine && rule.excludeLine.test(text)) continue
@@ -306,29 +321,40 @@ export function scanProject(root) {
         let m
         while ((m = re.exec(text)) !== null) {
           if (m[0] === '') { re.lastIndex += 1; continue }
-          hits.push({
-            rule: rule.id, item: rule.item, subcheck: rule.subcheck, severity: rule.severity,
-            file: file.path, line: n + 1,
-            snippet: buildSnippet(maskedLineAt(n), m.index),
-            documentation: isDocumentation(file.path),
-          })
+          total += 1
+          // 상한을 넘으면 세기만 한다 (인용을 만들지 않으므로 줄을 가리는 일도 하지 않는다)
+          if (total <= MAX_HITS_PER_RULE_FILE) {
+            hits.push({
+              rule: rule.id, item: rule.item, subcheck: rule.subcheck, severity: rule.severity,
+              file: file.path, line: n + 1,
+              snippet: buildSnippet(maskedLineAt(n), m.index),
+              documentation: isDocumentation(file.path),
+            })
+          }
           if (!re.global) break
         }
       }
+      noteTruncated(rule, file.path, total)
     }
   }
 
   // 프로젝트 규칙은 파일 순회가 끝난 뒤 한 번씩 부른다
   const plainFiles = files.map((f) => ({ path: f.path, text: f.text }))
   for (const rule of activeProject) {
+    const totals = new Map() // 파일 → 이 규칙의 건수
     for (const found of rule.check(plainFiles, allPaths) || []) {
+      const file = String(found.file)
+      const total = (totals.get(file) || 0) + 1
+      totals.set(file, total)
+      if (total > MAX_HITS_PER_RULE_FILE) continue
       hits.push({
         rule: rule.id, item: rule.item, subcheck: rule.subcheck, severity: rule.severity,
         file: found.file, line: found.line,
         snippet: maskSecrets(String(found.snippet)).slice(0, SNIPPET_MAX),
-        documentation: isDocumentation(String(found.file)),
+        documentation: isDocumentation(file),
       })
     }
+    for (const [file, total] of totals) noteTruncated(rule, file, total)
   }
 
   let version = null
@@ -348,7 +374,16 @@ export function scanProject(root) {
     // 부재 증명 항목의 negative_scan 근거가 이 목록을 인용한다.
     rules_run: [...activePattern.map((r) => r.id), ...activeProject.map((r) => r.id)],
     hits,
+    // REQ-9.10 — 인용 상한을 넘은 조합. 건수를 물을 때는 hits 의 개수가 아니라 여기의 total 을 쓴다.
+    hits_truncated: truncated,
   }
+}
+
+// 인용하지 않은 것까지 합친 실제 hit 수 (REQ-9.10)
+export function totalHits(scan) {
+  const omitted = (Array.isArray(scan.hits_truncated) ? scan.hits_truncated : [])
+    .reduce((sum, t) => sum + (t.total - t.kept), 0)
+  return scan.hits.length + omitted
 }
 
 function main(argv) {
@@ -361,7 +396,10 @@ function main(argv) {
   const result = scanProject(root)
   mkdirSync(dirname(out), { recursive: true })
   writeFileSync(out, JSON.stringify(result, null, 2) + '\n')
-  console.log(`스캔 완료: 파일 ${result.files_scanned}개 · 규칙 ${result.rules_run.length}개 · hit ${result.hits.length}건`)
+  console.log(`스캔 완료: 파일 ${result.files_scanned}개 · 규칙 ${result.rules_run.length}개 · hit ${totalHits(result)}건`)
+  if (result.hits_truncated.length > 0) {
+    console.log(`  같은 파일·같은 규칙의 hit 은 ${MAX_HITS_PER_RULE_FILE}건까지만 인용했습니다 — 인용 ${result.hits.length}건, 나머지는 hits_truncated 에 건수로 남겼습니다`)
+  }
   console.log(`결과: ${out}`)
 }
 

@@ -554,7 +554,7 @@ git -C $REPO commit -m "feat: 항목 정본 items.json 37개 + spec §6 동기�
 
 ### Task 2: 스캔 규칙 48개와 결정적 스캐너 scan.mjs
 
-**Implements:** REQ-5.7 · REQ-5.8 · REQ-7.11 · REQ-7.14 · REQ-8.1 · REQ-9.1 · REQ-9.2 · REQ-9.3 · REQ-9.4 · REQ-9.5 · REQ-9.6 · REQ-9.7 · REQ-9.8 · REQ-9.9 · REQ-12.3 · REQ-12.4
+**Implements:** REQ-5.7 · REQ-5.8 · REQ-7.11 · REQ-7.14 · REQ-8.1 · REQ-9.1 · REQ-9.2 · REQ-9.3 · REQ-9.4 · REQ-9.5 · REQ-9.6 · REQ-9.7 · REQ-9.8 · REQ-9.9 · REQ-9.10 · REQ-12.3 · REQ-12.4
 
 **Spec 전사** (요약·의역 금지 — 문서 린터가 spec 원문과의 문자열 일치를 확인한다):
 
@@ -572,6 +572,7 @@ git -C $REPO commit -m "feat: 항목 정본 items.json 37개 + spec §6 동기�
 > `[REQ-9.7]` 규칙의 `severity` 는 규칙의 심각도이지 항목의 판정이 아니다. 항목 판정은 §7 이 정한다.
 > `[REQ-9.8]` 스캔에서 건너뛴 파일마다 **서로 구분되는 사유 문자열**을 기록한다(`too-large`·`binary`·`symlink`·`excluded-dir`·`unsupported-extension`). 여러 사유를 같은 문자열로 뭉뚱그리면 커버리지 미달의 원인을 알 수 없다.
 > `[REQ-9.9]` 마스킹 대상 판정을 규칙별 플래그 조합에 맡기지 않는다. 테스트가 §9 표에서 **`secretValue` 인데 마스킹되지 않는 규칙이 하나라도 있으면** 실패시킨다(§12.3).
+> `[REQ-9.10]` 같은 파일에서 같은 규칙의 hit 은 **20건까지만** `hits` 에 인용한다. 넘친 조합은 `scan.json` 의 `hits_truncated` 에 `{rule, file, total, kept, documentation}` 으로 기록한다 — `total` 은 실제 hit 수, `kept` 는 인용한 수다. 건수를 묻는 판정과 집계(`summary.documentation_hits` 포함)는 `hits` 의 개수가 아니라 `total` 을 쓴다. 상한이 없으면 학생 기록 수만 건이 든 데이터 파일 하나가 `scan.json` 을 수십 MB 로 만들어 에이전트가 읽지 못하고, 상한만 두고 건수를 버리면 문제의 규모가 조용히 사라진다.
 > `[REQ-12.3]` 위 12가지 확인은 `npm test` 에 포함된다. 문서와 구현이 어긋나면 테스트가 실패한다.
 > `[REQ-12.4]` ④⑤⑥⑦ 의 대조는 **양방향**이다. 문서에만 있는 id 와 구현에만 있는 id 둘 다 실패다.
 **Files:**
