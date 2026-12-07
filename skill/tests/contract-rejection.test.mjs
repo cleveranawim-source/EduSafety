@@ -265,6 +265,25 @@ describe('리뷰 반영 회귀 — 검증기', () => {
     expect(validateReport(r, items, contract, scan).join('\n')).toMatch(/documentation_hits: scan.json 재계산 값과 다릅니다 \(보고서 999 · 재계산 1\)/)
   })
 
+  it('REQ-9.10 — documentation_hits 는 인용 상한에 걸린 건수까지 센다', () => {
+    const scan = {
+      hits: [
+        { rule: 'eval-usage', documentation: true },
+        { rule: 'eval-usage', documentation: false },
+      ],
+      hits_truncated: [
+        { rule: 'eval-usage', file: 'docs/a.md', total: 45, kept: 20, documentation: true },      // +25
+        { rule: 'rrn-field', file: 'docs/b.md', total: 90, kept: 20, documentation: true },       // secretValue → 제외
+        { rule: 'eval-usage', file: 'src/a.js', total: 30, kept: 20, documentation: false },      // 문서 아님 → 제외
+      ],
+    }
+    const r = validReport()
+    r.summary.documentation_hits = 1
+    expect(validateReport(r, items, contract, scan).join('\n')).toMatch(/documentation_hits: scan.json 재계산 값과 다릅니다 \(보고서 1 · 재계산 26\)/)
+    r.summary.documentation_hits = 26
+    expect(validateReport(r, items, contract, scan).join('\n')).not.toMatch(/documentation_hits/)
+  })
+
   it('훼손된 보고서에 검증기가 크래시하지 않는다', () => {
     for (const damage of [
       (r) => { r.items = 'x' },

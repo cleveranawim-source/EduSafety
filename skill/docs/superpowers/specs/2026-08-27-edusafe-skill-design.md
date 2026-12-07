@@ -1638,6 +1638,8 @@ HTML 의 시각적 구성(레이아웃·색·타이포그래피)은 구현자 �
 
 `[REQ-9.8]` 스캔에서 건너뛴 파일마다 **서로 구분되는 사유 문자열**을 기록한다(`too-large`·`binary`·`symlink`·`excluded-dir`·`unsupported-extension`). 여러 사유를 같은 문자열로 뭉뚱그리면 커버리지 미달의 원인을 알 수 없다.
 
+`[REQ-9.10]` 같은 파일에서 같은 규칙의 hit 은 **20건까지만** `hits` 에 인용한다. 넘친 조합은 `scan.json` 의 `hits_truncated` 에 `{rule, file, total, kept, documentation}` 으로 기록한다 — `total` 은 실제 hit 수, `kept` 는 인용한 수다. 건수를 묻는 판정과 집계(`summary.documentation_hits` 포함)는 `hits` 의 개수가 아니라 `total` 을 쓴다. 상한이 없으면 학생 기록 수만 건이 든 데이터 파일 하나가 `scan.json` 을 수십 MB 로 만들어 에이전트가 읽지 못하고, 상한만 두고 건수를 버리면 문제의 규모가 조용히 사라진다.
+
 ## 10. 호환·가드레일·안전
 
 **Claude Code + Codex 양쪽 지원**

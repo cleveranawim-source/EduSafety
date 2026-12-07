@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join, dirname } from 'node:path'
 import { execFileSync } from 'node:child_process'
 import { describe, it, expect, beforeAll, afterAll } from 'vitest'
-import { maskSecrets } from '../edusafe/scripts/scan.mjs'
+import { maskSecrets, totalHits, MAX_HITS_PER_RULE_FILE } from '../edusafe/scripts/scan.mjs'
 
 const SCAN = 'edusafe/scripts/scan.mjs'
 const items = JSON.parse(readFileSync('edusafe/rules/items.json', 'utf8')).items
@@ -374,5 +374,91 @@ describe('패턴 규칙은 줄 단위로 적용된다', () => {
     expect(hit.line).toBe(1)
     rmSync(p, { recursive: true, force: true })
     rmSync(p + '-scan.json', { force: true })
+  })
+})
+
+// REQ-9.10 — 학생 기록 수만 건이 든 데이터 파일 하나가 scan.json 을 수십 MB 로 만들면
+// 그것을 읽어 판정해야 하는 에이전트가 읽지 못한다. 인용만 줄이고 건수는 남긴다.
+describe('REQ-9.10 — 같은 파일·같은 규칙의 인용 상한', () => {
+  const CAP = MAX_HITS_PER_RULE_FILE
+  const rrnLines = (n) => Array.from({ length: n }, (_, i) => `row${i},9${String(10101 + i).padStart(5, '0')}-1${String(234567 + i).padStart(6, '0')}`).join('\n')
+  let p
+  let s
+
+  beforeAll(() => {
+    p = makeProject({
+      'package.json': JSON.stringify({ name: 'tmp-app', dependencies: { '@supabase/supabase-js': '^2.0.0' } }),
+      'data/many.csv': rrnLines(CAP + 130),            // 상한 초과
+      'data/exact.csv': rrnLines(CAP),                 // 딱 상한 — 잘리지 않는다
+      'data/few.csv': rrnLines(3),
+      'docs/notes.md': Array.from({ length: CAP + 5 }, () => "eval('x')").join('\n'),            // 문서 · 시크릿 아님
+      'docs/keys.md': Array.from({ length: CAP + 2 }, (_, i) => `// 비밀번호: pw${i}secret`).join('\n'), // 문서 · 시크릿
+      'supabase/schema.sql': Array.from({ length: CAP + 7 }, (_, i) => `create table t${i} (id int);`).join('\n'),
+    })
+    s = runScan(p)
+  })
+  afterAll(() => {
+    rmSync(p, { recursive: true, force: true })
+    rmSync(p + '-scan.json', { force: true })
+  })
+
+  const kept = (rule, file) => s.hits.filter((h) => h.rule === rule && h.file === file)
+  const truncated = (rule, file) => s.hits_truncated.find((t) => t.rule === rule && t.file === file)
+
+  it('상한까지만 인용하고, 앞에서부터 남긴다', () => {
+    const hits = kept('rrn-data', 'data/many.csv')
+    expect(hits).toHaveLength(CAP)
+    expect(hits.map((h) => h.line)).toEqual(Array.from({ length: CAP }, (_, i) => i + 1))
+  })
+
+  it('넘친 조합의 실제 건수를 hits_truncated 에 남긴다', () => {
+    expect(truncated('rrn-data', 'data/many.csv')).toEqual({
+      rule: 'rrn-data', file: 'data/many.csv', total: CAP + 130, kept: CAP, documentation: false,
+    })
+  })
+
+  it('상한 이하인 조합은 hits_truncated 에 없다', () => {
+    expect(kept('rrn-data', 'data/exact.csv')).toHaveLength(CAP)
+    expect(truncated('rrn-data', 'data/exact.csv')).toBeUndefined()
+    expect(kept('rrn-data', 'data/few.csv')).toHaveLength(3)
+    expect(truncated('rrn-data', 'data/few.csv')).toBeUndefined()
+  })
+
+  it('상한은 파일마다·규칙마다 따로 센다', () => {
+    // 같은 파일의 다른 규칙, 다른 파일의 같은 규칙이 서로의 몫을 줄이지 않는다
+    expect(kept('rrn-data', 'data/few.csv')).toHaveLength(3)
+    expect(kept('eval-usage', 'docs/notes.md')).toHaveLength(CAP)
+    expect(kept('comment-secret', 'docs/keys.md')).toHaveLength(CAP)
+  })
+
+  it('문서 파일 여부를 함께 기록한다 (documentation_hits 재계산에 쓴다)', () => {
+    expect(truncated('eval-usage', 'docs/notes.md')).toMatchObject({ total: CAP + 5, kept: CAP, documentation: true })
+    expect(truncated('comment-secret', 'docs/keys.md')).toMatchObject({ total: CAP + 2, kept: CAP, documentation: true })
+  })
+
+  it('프로젝트 규칙에도 같은 상한을 적용한다', () => {
+    expect(kept('supabase-rls-missing', 'supabase/schema.sql')).toHaveLength(CAP)
+    expect(truncated('supabase-rls-missing', 'supabase/schema.sql')).toMatchObject({ total: CAP + 7, kept: CAP })
+  })
+
+  it('totalHits 는 인용하지 않은 것까지 합친 수다', () => {
+    const omitted = s.hits_truncated.reduce((n, t) => n + (t.total - t.kept), 0)
+    expect(omitted).toBeGreaterThanOrEqual(130 + 5 + 2 + 7)
+    expect(totalHits(s)).toBe(s.hits.length + omitted)
+  })
+
+  it('넘친 것이 없으면 hits_truncated 는 빈 배열이다', () => {
+    expect(scan.hits_truncated).toEqual([])
+    expect(totalHits(scan)).toBe(scan.hits.length)
+  })
+
+  it('수만 건이 든 파일에서도 scan.json 이 작게 유지된다', () => {
+    const big = makeProject({ 'data/dump.csv': rrnLines(40_000) })
+    const out = runScan(big)
+    const bytes = readFileSync(big + '-scan.json').length
+    rmSync(big, { recursive: true, force: true })
+    rmSync(big + '-scan.json', { force: true })
+    expect(out.hits_truncated).toContainEqual({ rule: 'rrn-data', file: 'data/dump.csv', total: 40_000, kept: CAP, documentation: false })
+    expect(bytes, `scan.json ${bytes} bytes`).toBeLessThan(50_000)
   })
 })
