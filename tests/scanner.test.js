@@ -62,6 +62,40 @@ describe('규칙 스캔 (T4 완료 기준)', () => {
     expect(hit('innerhtml-dynamic', 'el.innerHTML = userInput')).toBe(true)
   })
 
+  it('innerHTML — 문자열 리터럴과 변수를 이어 붙인 가장 흔한 형태를 잡는다', () => {
+    expect(hit('innerhtml-dynamic', "el.innerHTML = '<b>' + name + '</b>';")).toBe(true)
+    expect(hit('innerhtml-dynamic', 'el.innerHTML = "<li>" + item.title;')).toBe(true)
+    expect(hit('innerhtml-dynamic', 'el.innerHTML = `<b>${name}</b>`;')).toBe(true)
+    expect(hit('innerhtml-dynamic', 'box.innerHTML += row')).toBe(true)
+  })
+
+  it('innerHTML — 고정 문자열 대입과 비교는 잡지 않는다', () => {
+    expect(hit('innerhtml-dynamic', "el.innerHTML = '<b>고정 문구</b>';")).toBe(false)
+    expect(hit('innerhtml-dynamic', "el.innerHTML = '';")).toBe(false)
+    expect(hit('innerhtml-dynamic', 'if (el.innerHTML === other) {')).toBe(false)
+  })
+
+  it('insertAdjacentHTML·outerHTML — 동적 값만 잡고 고정 문자열은 잡지 않는다', () => {
+    expect(hit('insert-adjacent-html', "el.insertAdjacentHTML('beforeend', html)")).toBe(true)
+    expect(hit('insert-adjacent-html', "el.insertAdjacentHTML('beforeend', '<li>' + x + '</li>')")).toBe(true)
+    expect(hit('insert-adjacent-html', 'el.insertAdjacentHTML("beforeend", `<li>${x}</li>`)')).toBe(true)
+    expect(hit('insert-adjacent-html', 'el.outerHTML = html')).toBe(true)
+    expect(hit('insert-adjacent-html', "el.outerHTML = '<p>' + text")).toBe(true)
+    // 쉼표·등호 뒤 공백 때문에 고정 문자열이 동적 값으로 잡히던 오탐
+    expect(hit('insert-adjacent-html', "el.insertAdjacentHTML('beforeend', '<b>고정, 문구</b>')")).toBe(false)
+    expect(hit('insert-adjacent-html', "el.outerHTML = '<p>고정 문구</p>'")).toBe(false)
+    expect(hit('insert-adjacent-html', 'if (el.outerHTML === expected) {')).toBe(false)
+  })
+
+  it('target="_blank" — rel 이 앞에 있든 뒤에 있든 noopener·noreferrer 를 인정한다', () => {
+    expect(hit('target-blank-noopener', '<a target="_blank" href="https://a.example">')).toBe(true)
+    expect(hit('target-blank-noopener', '<a target="_blank" rel="noopener" href="https://a.example">')).toBe(false)
+    expect(hit('target-blank-noopener', '<a rel="noopener noreferrer" target="_blank" href="https://a.example">')).toBe(false)
+    expect(hit('target-blank-noopener', '<a rel="noreferrer" href="https://a.example" target="_blank">')).toBe(false)
+    // 다른 태그의 rel 은 인정하지 않는다
+    expect(hit('target-blank-noopener', '<a target="_blank" href="x">a</a><a rel="noopener" href="y">b</a>')).toBe(true)
+  })
+
   it('발견 스니펫에서 비밀키가 마스킹된다', () => {
     const key = 'sk-ant-' + 'a'.repeat(30)
     const { findings } = scanFiles([f('app.js', `const k = "${key}"`)])
