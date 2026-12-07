@@ -29,6 +29,7 @@ import type { CertificationRepository } from "./db/repository.js";
 import { GitHubCollectionError, type RepositorySourceProvider } from "./github/client.js";
 import { ConcurrencyGate, FixedWindowRateLimiter } from "./http/admission-control.js";
 import { accountRateLimitKey, isTrustedProxyAddress, requestClientKey } from "./http/client-address.js";
+import { createHashedAssetHandler } from "./http/static-assets.js";
 import { renderShowcaseSvg } from "./http/svg.js";
 import {
   ANTHROPIC_MODELS,
@@ -855,7 +856,17 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.get("/admin/login", (_request, response) => response.sendFile(path.join(publicDirectory, "admin-login.html")));
   app.get("/verify/:uid", (_request, response) => response.sendFile(path.join(publicDirectory, "verify.html")));
   app.get("/demo", (_request, response) => response.sendFile(path.join(publicDirectory, "demo.html")));
-  const staticOptions = { index: false, etag: true, maxAge: config.nodeEnv === "production" ? "1h" : 0 } as const;
+  const production = config.nodeEnv === "production";
+  const staticOptions = {
+    index: false,
+    etag: true,
+    maxAge: production ? "1h" : 0,
+    // HTML 은 매번 서버에 확인한다(ETag 로 304). 화면 스크립트는 이름에 내용 해시가 있어 배포마다 이름이 바뀌는데,
+    // 예전 HTML 이 캐시에 남아 있으면 이미 사라진 스크립트를 가리켜 화면이 뜨지 않는다.
+    setHeaders: (response: Response, filePath: string) => {
+      if (filePath.endsWith(".html")) response.setHeader("Cache-Control", "no-cache");
+    },
+  } as const;
   // 관리자 화면 파일은 어떤 경로 표기로 요청해도 로그인 확인을 거친다. express.static 은 경로를 한 번 디코딩하고
   // 정규화한 뒤 파일을 찾으므로(%2D · // · /./ · /x/../), 정확한 경로 하나만 막으면 같은 파일을 다른 표기로 꺼낼 수 있다.
   app.use((request, response, next) => {
@@ -876,6 +887,8 @@ export function createApp(dependencies: AppDependencies): express.Express {
     });
   });
   app.use(express.static(publicDirectory, staticOptions));
+  // 빌드된 화면 스크립트·스타일: 압축해서, 운영에서는 1년 캐시로 보낸다 (없는 파일은 아래 static 으로 넘어간다).
+  app.use("/assets", createHashedAssetHandler(path.join(clientDirectory, "assets"), { immutable: production }));
   app.use(express.static(clientDirectory, { ...staticOptions, index: "index.html" }));
 
   app.use((_request, response) => {
