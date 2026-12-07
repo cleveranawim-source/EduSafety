@@ -15,7 +15,7 @@ export const rules = [
     id: "openai-key", item: "R-secrets", subcheck: "key-pattern-match",
     severity: "critical", stacks: "all", scanMinified: true, maskSecret: true, secretValue: true,
     title: "OpenAI API 키가 코드에 노출됨",
-    pattern: /sk-(?:proj-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{40,}/g,
+    pattern: /sk-(?:proj-)?[A-Za-z0-9_-]{20,200}T3BlbkFJ[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{40,}/g,
   },
   {
     id: "anthropic-key", item: "R-secrets", subcheck: "key-pattern-match",
@@ -51,7 +51,7 @@ export const rules = [
     id: "supabase-service-role", item: "R-secrets", subcheck: "key-pattern-match",
     severity: "critical", stacks: "all", scanMinified: true, secretValue: true,
     title: "Supabase service_role 키로 의심되는 값 발견",
-    pattern: /service[_-]?role[A-Za-z0-9_]*\s*[:=]\s*["']?eyJ[A-Za-z0-9_-]{5,}/gi,
+    pattern: /service[_-]?role[A-Za-z0-9_]{0,80}\s*[:=]\s*["']?eyJ[A-Za-z0-9_-]{5,}/gi,
   },
   {
     id: "hardcoded-password", item: "R-secrets", subcheck: "key-pattern-match",
@@ -63,7 +63,7 @@ export const rules = [
     id: "vite-env-secret", item: "R-secrets", subcheck: "public-prefix-secret",
     severity: "warning", stacks: ["vite-react"], scanMinified: true, secretValue: true,
     title: "VITE_ 환경변수에 비밀키를 넣은 흔적",
-    pattern: /VITE_[A-Z_]*(?:SECRET|TOKEN|PRIVATE|SERVICE)[A-Z_]*/g,
+    pattern: /VITE_[A-Z_]{0,80}(?:SECRET|TOKEN|PRIVATE|SERVICE)[A-Z_]*/g,
   },
   {
     id: "eval-usage", item: "S-injection", subcheck: "innerhtml-eval-variable-injection",
@@ -81,7 +81,7 @@ export const rules = [
     id: "innerhtml-dynamic", item: "S-injection", subcheck: "innerhtml-eval-variable-injection",
     severity: "warning", stacks: "all",
     title: "innerHTML에 변수·입력값을 넣고 있음",
-    pattern: /\.innerHTML\s*[+]?=\s*(?:[^;\n]*(?:\$\{|\+\s*[A-Za-z_$])|[A-Za-z_$][\w$.]*\s*(?:;|$))/gm,
+    pattern: /\.innerHTML\s*[+]?=\s*(?:(?:(?!\.innerHTML\s*[+]?=)[^;\n])*(?:\$\{|\+\s*[A-Za-z_$])|[A-Za-z_$][\w$.]*\s*(?:;|$))/gm,
     excludeLine: /(?:sanitize|purify|escape|clean\w*)\s*\(|DOMPurify/i,
   },
   {
@@ -124,7 +124,7 @@ export const rules = [
     id: "client-side-gate", item: "S-teacher-gate", subcheck: "client-password-constant",
     severity: "warning", stacks: "all",
     title: "브라우저에서 비밀번호를 확인하는 코드 (prompt 등)",
-    pattern: /prompt\s*\([^)]*(?:비밀번호|암호|password|pin|코드)|(?:password|passwd|pwd|pw)\s*={2,3}\s*["'][^"']{1,64}["']/gi,
+    pattern: /prompt\s*\((?:(?!prompt\s*\()[^)])*(?:비밀번호|암호|password|pin|코드)|(?:password|passwd|pwd|pw)\s*={2,3}\s*["'][^"']{1,64}["']/gi,
   },
   {
     id: "sql-concat", item: "S-injection", subcheck: "server-sql-string-concat",
@@ -178,7 +178,7 @@ export const rules = [
     id: "target-blank", item: "S-https", subcheck: "http-resource-endpoint",
     severity: "info", stacks: "all",
     title: "target=\"_blank\" 링크에 rel=\"noopener\" 누락",
-    pattern: /<a\b(?=[^>]*target\s*=\s*["']_blank["'])(?![^>]*rel\s*=\s*["'][^"']*(?:noopener|noreferrer))[^>]*>/gi,
+    pattern: /<a\b(?=(?:(?!<a\b)[^>])*target\s*=\s*["']_blank["'])(?!(?:(?!<a\b)[^>])*rel\s*=\s*["'][^"']*(?:noopener|noreferrer))(?:(?!<a\b)[^>])*>/gi,
   },
   {
     id: "cors-wildcard", item: "R-server-guard", subcheck: "cors-wildcard",
@@ -190,13 +190,13 @@ export const rules = [
     id: "console-sensitive", item: "S-log-pii", subcheck: "console-log-user-object",
     severity: "info", stacks: "all", secretValue: true,
     title: "민감한 값을 console.log로 출력",
-    pattern: /console\.log\s*\([^)]*(?:password|token|secret|key|비밀번호|jumin|주민\s*등록\s*번호|주민번호|user(?![a-zA-Z0-9])|(?:user|student)\.?name|(?:학생|사용자)\s*이름)/gi,
+    pattern: /console\.log\s*\((?:(?!console\.log\s*\()[^)])*(?:password|token|secret|key|비밀번호|jumin|주민\s*등록\s*번호|주민번호|user(?![a-zA-Z0-9])|(?:user|student)\.?name|(?:학생|사용자)\s*이름)/gi,
   },
   {
     id: "alert-debug", item: "S-answer-exposure", subcheck: "leftover-debug-code",
     severity: "info", stacks: "all",
     title: "alert()로 내부 데이터 출력",
-    pattern: /alert\s*\([^)]*(?:token|password|secret|JSON\.stringify)/gi,
+    pattern: /alert\s*\((?:(?!alert\s*\()[^)])*(?:token|password|secret|JSON\.stringify)/gi,
   },
   {
     id: "plaintext-password-compare", item: "S-password-storage", subcheck: "plaintext-password-compare",
@@ -214,7 +214,7 @@ export const rules = [
     id: "comment-secret", item: "R-secrets", subcheck: "secret-in-comment",
     severity: "warning", stacks: "all", secretValue: true,
     title: "주석 안에 비밀번호·키로 보이는 값",
-    pattern: /(?:\/\/|\/\*|#)\s*.*(?:비밀번호|password|passwd|api[\s_-]?key|token)\s*[:=]\s*\S+/gi,
+    pattern: /(?:\/\/|\/\*|#)(?:(?!\/\/|\/\*|#).)*(?:비밀번호|password|passwd|api[\s_-]?key|token)\s*[:=]\s*\S+/gi,
   },
   {
     id: "supabase-select-star", item: "S-api-overfetch", subcheck: "select-all-columns",
@@ -232,7 +232,7 @@ export const rules = [
     id: "nextpublic-secret", item: "R-secrets", subcheck: "public-prefix-secret",
     severity: "critical", stacks: ["nextjs"], secretValue: true,
     title: "NEXT_PUBLIC_ 환경변수에 시크릿으로 보이는 이름",
-    pattern: /NEXT_PUBLIC_[A-Z0-9_]*(?:SECRET|SERVICE_ROLE|PRIVATE|TOKEN|PASSWORD)[A-Z0-9_]*/g,
+    pattern: /NEXT_PUBLIC_[A-Z0-9_]{0,80}(?:SECRET|SERVICE_ROLE|PRIVATE|TOKEN|PASSWORD)[A-Z0-9_]*/g,
   },
   {
     id: "storage-flag-role", item: "S-teacher-gate", subcheck: "local-storage-role-flag",
@@ -250,7 +250,7 @@ export const rules = [
     id: "admin-data-columns", item: "R-admin-data", subcheck: "name-studentid-contact-columns",
     severity: "critical", stacks: "all", maskSecret: true,
     title: "학생 명단 열(이름·학번·연락처)이 함께 있는 표 헤더 발견",
-    pattern: /(?=.*(?:^|[,;\t"])\s*(?:이름|성명|name)\s*(?:[,;\t"]|$))(?=(?:.*(?:^|[,;\t"])\s*(?:학번|student[_-]?id|student\s*number)\s*(?:[,;\t"]|$))|(?:(?=.*(?:^|[,;\t"])\s*학년\s*(?:[,;\t"]|$))(?=.*(?:^|[,;\t"])\s*반\s*(?:[,;\t"]|$))(?=.*(?:^|[,;\t"])\s*번호\s*(?:[,;\t"]|$))))(?=.*(?:^|[,;\t"])\s*(?:연락처|전화(?:번호)?|휴대(?:폰|전화)?|phone|tel|mobile)\s*(?:[,;\t"]|$)).+/gi,
+    pattern: /(?<![^\r\u2028\u2029])(?=.*(?:^|[,;\t"])[^\S\t]*(?:이름|성명|name)[^\S\t]*(?:[,;\t"]|$))(?=(?:.*(?:^|[,;\t"])[^\S\t]*(?:학번|student[_-]?id|student\s*number)[^\S\t]*(?:[,;\t"]|$))|(?:(?=.*(?:^|[,;\t"])[^\S\t]*학년[^\S\t]*(?:[,;\t"]|$))(?=.*(?:^|[,;\t"])[^\S\t]*반[^\S\t]*(?:[,;\t"]|$))(?=.*(?:^|[,;\t"])[^\S\t]*번호[^\S\t]*(?:[,;\t"]|$))))(?=.*(?:^|[,;\t"])[^\S\t]*(?:연락처|전화(?:번호)?|휴대(?:폰|전화)?|phone|tel|mobile)[^\S\t]*(?:[,;\t"]|$)).+/gi,
   },
   {
     id: "analytics-tracking-script", item: "S-tracking", subcheck: "ga-gtag-ad-pixel",
@@ -295,21 +295,26 @@ export const projectRules = [
 
       for (const f of files) {
         if (!/\.sql$/i.test(f.path)) continue
-        const cleaned = f.text.split('\n').map((l) => l.replace(/--.*$/, '')).join('\n')
-        let offset = 0
+        // 주석은 $ 없이 지운다 — 줄 끝에 \r 이 남는 CRLF 파일에서는 /--.*$/ 가 한 번도 맞지 않아
+        // 주석 처리한 create table 까지 실제 테이블로 세었다(node 로 실측).
+        const cleaned = f.text.split('\n').map((l) => l.replace(/--.*/g, '')).join('\n')
+        // 문장마다 파일 처음부터 줄을 다시 세지 않고 지나온 줄 수를 이어서 센다.
+        // 다시 세면 (문장 수 × 파일 크기) 만큼 일을 해, INSERT 가 수천 줄인 seed.sql 에서 스캔이 멈춘다.
+        const newlines = (s) => s.split('\n').length - 1
+        let linesBefore = 0
         for (const stmt of cleaned.split(';')) {
           const flat = stmt.replace(/\s+/g, ' ').trim()
           // 문장 앞의 개행·들여쓰기를 건너뛴 위치로 줄 번호를 센다.
           // 그러지 않으면 앞 문장의 세미콜론 다음 개행 때문에 한 줄 앞으로 밀린다.
           const lead = stmt.length - stmt.replace(/^\s+/, '').length
-          const line = cleaned.slice(0, offset + lead).split('\n').length
+          const line = linesBefore + newlines(stmt.slice(0, lead)) + 1
           const create = CREATE.exec(flat)
           if (create && !created.has(bare(create[1]))) {
             created.set(bare(create[1]), { file: f.path, line, name: create[1].replace(/"/g, '') })
           }
           const rls = RLS.exec(flat)
           if (rls) enabled.add(bare(rls[1]))
-          offset += stmt.length + 1
+          linesBefore += newlines(stmt)
         }
       }
 
