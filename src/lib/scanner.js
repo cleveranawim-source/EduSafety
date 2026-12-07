@@ -49,37 +49,56 @@ const skipsFile = (rule, f) =>
 const skipsLine = (rule, line, f) =>
   Boolean(rule.skipLine) && (typeof rule.skipLine === 'function' ? rule.skipLine(line, f.text) : rule.skipLine.test(line))
 
+function scanOneFile(byRule, f) {
+  const lines = f.text.split('\n')
+  for (const rule of rules) {
+    if (skipsFile(rule, f)) continue
+    for (let i = 0; i < lines.length; i++) {
+      if (skipsLine(rule, lines[i], f)) continue
+      rule.pattern.lastIndex = 0
+      const m = rule.pattern.exec(lines[i])
+      if (!m) continue
+      if (!byRule.has(rule.id)) byRule.set(rule.id, { rule, occurrences: [] })
+      const bucket = byRule.get(rule.id)
+      if (bucket.occurrences.length < 50) {
+        const secret = rule.maskSecret ? secretOf(m) : m[0]
+        bucket.occurrences.push({ file: f.path, line: i + 1, snippet: makeSnippet(lines[i], secret, rule.maskSecret) })
+      }
+    }
+  }
+}
+
+const SEVERITY_ORDER = { critical: 0, warning: 1, info: 2 }
+function scanResult(byRule, scannedCount) {
+  const findings = [...byRule.values()].sort((a, b) => SEVERITY_ORDER[a.rule.severity] - SEVERITY_ORDER[b.rule.severity])
+  return { findings, scannedCount }
+}
+
 /**
  * files: [{ path, name, text }]
  * returns { findings: [{ rule, occurrences: [{ file, line, snippet }] }], scannedCount }
  */
 export function scanFiles(files) {
   const byRule = new Map()
-  let scannedCount = 0
+  for (const f of files) scanOneFile(byRule, f)
+  return scanResult(byRule, files.length)
+}
 
+/**
+ * scanFiles 와 결과가 같다. 다만 budgetMs 마다 브라우저에 차례를 넘겨, 큰 제출물(상한 16MB 에서 1초 이상)을
+ * 검사하는 동안에도 진행 표시가 움직이고 화면이 입력에 반응한다. 파일 하나를 검사하는 도중에는 넘기지 않는다.
+ */
+export async function scanFilesAsync(files, { budgetMs = 24 } = {}) {
+  const byRule = new Map()
+  let sliceStart = Date.now()
   for (const f of files) {
-    scannedCount++
-    const lines = f.text.split('\n')
-    for (const rule of rules) {
-      if (skipsFile(rule, f)) continue
-      for (let i = 0; i < lines.length; i++) {
-        if (skipsLine(rule, lines[i], f)) continue
-        rule.pattern.lastIndex = 0
-        const m = rule.pattern.exec(lines[i])
-        if (!m) continue
-        if (!byRule.has(rule.id)) byRule.set(rule.id, { rule, occurrences: [] })
-        const bucket = byRule.get(rule.id)
-        if (bucket.occurrences.length < 50) {
-          const secret = rule.maskSecret ? secretOf(m) : m[0]
-          bucket.occurrences.push({ file: f.path, line: i + 1, snippet: makeSnippet(lines[i], secret, rule.maskSecret) })
-        }
-      }
+    scanOneFile(byRule, f)
+    if (Date.now() - sliceStart >= budgetMs) {
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      sliceStart = Date.now()
     }
   }
-
-  const order = { critical: 0, warning: 1, info: 2 }
-  const findings = [...byRule.values()].sort((a, b) => order[a.rule.severity] - order[b.rule.severity])
-  return { findings, scannedCount }
+  return scanResult(byRule, files.length)
 }
 
 // 내용을 읽지 못하는 파일이라도 이름은 안다 — 학생 데이터일 수 있는 파일을 이름으로

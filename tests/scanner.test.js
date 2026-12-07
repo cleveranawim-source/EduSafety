@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import rules from '../src/data/securityRules.js'
-import { scanFiles, isScannablePath, countBySeverity, suspectDataFiles, maskSecret } from '../src/lib/scanner.js'
+import { scanFiles, scanFilesAsync, isScannablePath, countBySeverity, suspectDataFiles, maskSecret } from '../src/lib/scanner.js'
 import { redactSecrets } from '../src/lib/redact.js'
 
 const f = (path, text) => ({ path, name: path.split('/').pop(), text })
@@ -207,5 +207,30 @@ describe('규칙 스캔 (T4 완료 기준)', () => {
       'lib/upgradeinsecurerequests.js',
       'node_modules/some-lib/student-roster.xlsx',
     ])).toEqual([])
+  })
+})
+
+describe('scanFilesAsync — 화면을 멈추지 않는 검사', () => {
+  const sample = () => [
+    { path: 'src/a.js', name: 'a.js', text: "el.innerHTML = '<b>' + name\nconst k = 'AIzaSyA1234567890abcdefghijklmnopqrstuv'\n" },
+    { path: '.env', name: '.env', text: 'ADMIN_PASSWORD=hunter2hunter2\n' },
+    { path: 'src/b.js', name: 'b.js', text: 'console.log(user)\neval(code)\n' },
+    ...Array.from({ length: 40 }, (_, i) => ({ path: `src/m${i}.js`, name: `m${i}.js`, text: `export const v${i} = ${i}\ndocument.write(x${i})\n` })),
+  ]
+
+  it('scanFiles 와 같은 결과를 낸다 (발견 순서·건수 상한·마스킹 포함)', async () => {
+    const files = sample()
+    const sync = scanFiles(files)
+    expect(sync.findings.length).toBeGreaterThan(2)
+    expect(await scanFilesAsync(files)).toEqual(sync)
+    expect(await scanFilesAsync(files, { budgetMs: 0 })).toEqual(sync)
+    expect(await scanFilesAsync([])).toEqual(scanFiles([]))
+  })
+
+  it('검사 도중 브라우저에 차례를 넘긴다 — 기다리던 다른 작업이 검사가 끝나기 전에 실행된다', async () => {
+    const order = []
+    globalThis.setTimeout(() => order.push('other'), 0)
+    await scanFilesAsync(sample(), { budgetMs: 0 }).then(() => order.push('scan'))
+    expect(order).toEqual(['other', 'scan'])
   })
 })
