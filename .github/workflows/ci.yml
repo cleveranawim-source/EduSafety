@@ -1,0 +1,88 @@
+# PR 과 main 푸시마다 타입 검사·린트·테스트·빌드를 돌린다 (배포는 pages.yml 이 맡는다).
+# 매주 한 번 더 도는 것은 PR 이 없는 동안 새로 공개된 의존성 취약점을 잡기 위해서다.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "17 21 * * 0" # 매주 월요일 06:17 (KST)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: 타입 검사 · 린트 · 테스트 · 빌드
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      # tests/integration/postgres.test.ts 는 TEST_DATABASE_URL 이 없으면 통째로 건너뛴다 —
+      # 마이그레이션·유일 인덱스·동시 발급 검증이 실제 PostgreSQL 에서 돌게 일회용 DB 를 붙인다.
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_DB: edusafety_test
+          POSTGRES_HOST_AUTH_METHOD: trust # 이 작업 안에서만 쓰고 버리는 DB — 비밀번호를 두지 않는다
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d edusafety_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      TEST_DATABASE_URL: postgresql://postgres@127.0.0.1:5432/edusafety_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - run: npm run build
+
+  skill:
+    name: 자가점검 스킬 테스트
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: skill/package-lock.json
+      - run: npm ci
+        working-directory: skill
+      - run: npm test
+        working-directory: skill
+
+  audit:
+    name: 의존성 취약점 (high 이상)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # 잠금 파일만 보고 판정한다 — 설치가 필요 없다.
+      - run: npm audit --audit-level=high
+      - run: npm audit --audit-level=high
+        working-directory: skill

@@ -64,4 +64,20 @@ describe("admin page gate", () => {
     const response = await rawGet(port, "/admin-login.html");
     expect(response.status).toBe(200);
   });
+
+  it("serves HTML pages revalidated on every visit so a new deploy is picked up immediately", async () => {
+    const response = await new Promise<http.IncomingMessage>((resolve, reject) => {
+      http.get({ host: "127.0.0.1", port, path: "/admin-login.html" }, resolve).on("error", reject);
+    });
+    response.resume();
+    expect(response.statusCode).toBe(200);
+    expect(response.headers["cache-control"]).toBe("no-cache");
+    expect(response.headers.etag).toBeTruthy();
+  });
+
+  it("falls through to the JSON 404 for a script that is not part of the build", async () => {
+    const response = await rawGet(port, "/assets/does-not-exist-12345678.js");
+    expect(response.status).toBe(404);
+    expect(response.body).toContain("NOT_FOUND");
+  });
 });
