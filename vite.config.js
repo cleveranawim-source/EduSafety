@@ -27,7 +27,15 @@ export default defineConfig({
   plugins: [react(), cspMeta()],
   base: './',
   publicDir: false,
-  build: { outDir: 'client-dist' },
+  build: {
+    outDir: 'client-dist',
+    rollupOptions: {
+      output: {
+        // React 는 앱 코드보다 훨씬 드물게 바뀐다 — 따로 묶어 두면 앱을 다시 배포해도 브라우저 캐시가 유지된다.
+        manualChunks: (id) => (/\/node_modules\/(react|react-dom|scheduler)\//.test(id) ? 'react' : undefined),
+      },
+    },
+  },
   server: {
     port: 5174,
     proxy: {

@@ -1,12 +1,23 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { parseGithubUrl, fetchRepoFiles } from '../lib/github.js'
-import { scanFiles, countBySeverity, suspectDataFiles, isVendorPath } from '../lib/scanner.js'
+import { scanFilesAsync, countBySeverity, suspectDataFiles, isVendorPath } from '../lib/scanner.js'
 import { SEVERITIES } from '../data/securityRules.js'
 import { FEATURES, featureProfile, AUTHORITY_LABELS, RUBRIC_VERSION, rubricItems } from '../data/rubric.js'
 import { checkGate } from '../lib/submissionGate.js'
 import { readFolderFiles, computeFingerprint } from '../lib/localFolder.js'
 import { buildAiPayloadChunks } from '../lib/redact.js'
-import { suggestFeatures, judgeItems, deriveProtectionLevel, PROTECTION_LEVELS, MODEL_OPTIONS, resolveModel, emptyUsage } from '../lib/reviewAi.js'
+import { deriveProtectionLevel, PROTECTION_LEVELS, MODEL_OPTIONS, resolveModel, emptyUsage } from '../lib/reviewAi.js'
+
+// AI 호출 모듈(Anthropic SDK 포함)은 첫 화면 스크립트의 절반이 넘는다 — 실제로 쓸 때만 내려받는다.
+// 내려받기에 실패하면(오프라인, 새 버전 배포 직후의 옛 화면) 다음 시도에서 다시 받도록 실패를 기억하지 않는다.
+let aiClientPromise = null
+function loadAiClient() {
+  aiClientPromise ??= import('../lib/reviewAiClient.js').catch((err) => {
+    aiClientPromise = null
+    throw new Error('AI 기능을 내려받지 못했어요. 네트워크를 확인하고, 계속되면 화면을 새로 고쳐 주세요.', { cause: err })
+  })
+  return aiClientPromise
+}
 import { issueCertificationBadge, settleCertificationRequest } from '../lib/certificationBadge.js'
 import { computeSummary, finalVerdict, naNeedsReason } from '../lib/reviewSummary.js'
 import { saveRecord, targetKey, syncRecordToServer } from '../lib/ledger.js'
@@ -121,10 +132,11 @@ export default function ReviewMode() {
       track('folder', 2)
       setBusy(`파일 ${read.length}개`)
       await new Promise((r) => setTimeout(r, 30))
+      const scanned = await scanFilesAsync(read)
       if (!stillCurrent(run)) return
       setRepoMeta(meta)
       setFiles(read)
-      setScan(scanFiles(read))
+      setScan(scanned)
       setGate(checkGate(read, meta))
     } catch (err) {
       if (stillCurrent(run)) setError(err.message)
@@ -151,10 +163,11 @@ export default function ReviewMode() {
       track('repo', 2)
       setBusy(`파일 ${result.files.length}개`)
       await new Promise((r) => setTimeout(r, 30))
+      const scanned = await scanFilesAsync(result.files)
       if (!stillCurrent(run)) return
       setRepoMeta(meta)
       setFiles(result.files)
-      setScan(scanFiles(result.files))
+      setScan(scanned)
       setGate(checkGate(result.files, meta))
     } catch (err) {
       if (stillCurrent(run)) setError(err.message)
@@ -172,6 +185,7 @@ export default function ReviewMode() {
       const { chunks } = buildAiPayloadChunks(files)
       track('suggest', 1)
       setBusy(chunks.length > 1 ? `코드 ${chunks.length}개 묶음 전체를 봅니다` : '…')
+      const { suggestFeatures } = await loadAiClient()
       const result = await suggestFeatures({ payloadChunks: chunks, apiKey, model })
       if (!stillCurrent(run)) return
       setAiSuggest(result)
@@ -198,6 +212,7 @@ export default function ReviewMode() {
       track('judge', 1, many ? 0 : null)
       setBusy(many ? `코드가 커서 ${payload.chunks.length}개 묶음으로 나눠 분석합니다 (수 분)` : '1~2분 걸립니다')
       const aiItems = aiRan ? pendingAiItems : summary.items.filter((it) => it.aiVerifiable)
+      const { judgeItems } = await loadAiClient()
       const result = await judgeItems({
         payloadChunks: payload.chunks, items: aiItems, scanFindings: scan.findings, apiKey, model, files,
         onProgress: (d, t) => {
