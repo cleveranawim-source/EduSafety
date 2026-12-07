@@ -14,27 +14,32 @@ import { redactSecrets } from './redact.js'
 z.config({ jitless: true })
 
 export const DEFAULT_MODEL = 'claude-opus-5-5'
-// 가격은 USD / 100만 토큰 (2026-09 기준 공식 단가). 캐시 쓰기는 입력의 1.25배.
+// 가격은 USD / 100만 토큰 (2026-11 기준 공식 단가). 캐시 쓰기는 입력의 1.25배.
 // 선택 목록은 현행 세대만 둔다. 세 모델 모두 안전 분류기의 거부가 있을 수 있어, 거부되면 서버가
 // 대체 모델로 이어 답하도록 fallbacks를 켠다 (심사 도중 코드 속 공격 문자열 때문에 끊기는 일을 줄인다).
 export const MODEL_OPTIONS = [
   { id: 'claude-opus-5-5', label: 'Claude Opus 5.5 (기본 — 정밀 심사)', input: 4, output: 20, cacheRead: 0.2, fallbacks: true },
-  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (빠른 심사 — 저비용)', input: 2, output: 10, cacheRead: 0.2, fallbacks: true },
-  { id: 'claude-fable-5-1', label: 'Claude Fable 5.1 (최고 정밀 — 기본의 2.5배 비용)', input: 10, output: 50, cacheRead: 0.25, fallbacks: true },
+  { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5 (빠른 심사 — 저비용)', input: 2, output: 10, cacheRead: 0.1, fallbacks: true },
+  { id: 'claude-fable-5-2', label: 'Claude Fable 5.2 (최고 정밀 — 기본의 2배 비용)', input: 8, output: 40, cacheRead: 0.2, fallbacks: true },
 ]
 
 // 비용 추정용 단가표 — 대체 모델이 답했거나 예전에 쓰던 모델로 기록된 호출도 제 단가로 매긴다.
 const PRICE_TABLE = [
   ...MODEL_OPTIONS,
+  { id: 'claude-fable-5-1', input: 10, output: 50, cacheRead: 0.25 },
   { id: 'claude-opus-5', input: 5, output: 25, cacheRead: 0.5 },
   { id: 'claude-sonnet-5', input: 2, output: 10, cacheRead: 0.2 },
   { id: 'claude-opus-4-8', input: 5, output: 25, cacheRead: 0.5 },
   { id: 'claude-haiku-4-5', input: 1, output: 5, cacheRead: 0.1 },
 ]
 
-// 브라우저에 저장된 예전 선택(claude-opus-5 등)이 목록에서 빠졌으면 기본 모델로 옮긴다.
+// 목록에서 빠진 모델의 후속 모델 — 브라우저에 저장된 예전 선택을 같은 등급의 현행 모델로 옮긴다.
+const SUCCESSOR = { 'claude-fable-5-1': 'claude-fable-5-2', 'claude-fable-5': 'claude-fable-5-2' }
+
+// 브라우저에 저장된 예전 선택(claude-opus-5 등)이 목록에서 빠졌으면 후속 모델로, 없으면 기본 모델로 옮긴다.
 export function resolveModel(id) {
-  return MODEL_OPTIONS.some((o) => o.id === id) ? id : DEFAULT_MODEL
+  if (MODEL_OPTIONS.some((o) => o.id === id)) return id
+  return Object.hasOwn(SUCCESSOR, id) ? SUCCESSOR[id] : DEFAULT_MODEL
 }
 
 const VALID_VERDICTS = new Set(['ok', 'fail', 'needs_human', 'na'])

@@ -130,8 +130,9 @@ unset EDUSAFETY_ADMIN_PASSWORD_INPUT
 보내 TLS·보안 헤더와 첫 HTML 응답을 최대 256 KiB까지 정적으로 확인합니다. 리디렉션을 따라가지 않고,
 JavaScript 실행·로그인·사이트 크롤링·외부 스크립트 다운로드·익스플로잇은 수행하지 않습니다.
 Anthropic 보조 분석은 검사 화면에서 요청마다 `ANTHROPIC_API_KEY`를 입력하고 `ANTHROPIC_MODEL`을 선택할 때만
-실행합니다. 키는 저장하거나 API 응답에 포함하지 않습니다. 허용 모델은 `claude-sonnet-5`,
-`claude-haiku-4-5-20251001`, `claude-opus-5`, `claude-fable-5-1`이며, 모델을 생략하면 `claude-sonnet-5`를 사용합니다.
+실행합니다. 키는 저장하거나 API 응답에 포함하지 않습니다. 선택 목록은 현행 세대인 `claude-sonnet-5-5`,
+`claude-haiku-5-5`, `claude-opus-5-5`, `claude-fable-5-2`이며, 모델을 생략하면 `claude-sonnet-5-5`를 사용합니다.
+(이전 세대 `claude-sonnet-5`, `claude-haiku-4-5-20251001`, `claude-opus-5`, `claude-fable-5-1`도 API 로는 계속 받습니다.)
 (앱 심사 화면의 AI 판정은 심사자 브라우저에서 직접 호출하며, 기본 모델은 `claude-opus-5-5`입니다.)
 HTML 원문, URL, 응답 헤더 값은 Anthropic에 보내지 않고 서버가 확정한 finding ID·심각도·고정 개선안만
 전달합니다. 키를 입력하지 않거나 Anthropic 호출이 실패해도 규칙 기반 결과는 그대로 제공합니다. 기존
@@ -165,7 +166,7 @@ Shannon의 능동 공격 검증 단계는 이 메뉴에 포함하지 않습니�
 
 ④ 보고서를 생성하면 긴 판정표가 끝나는 지점의 `심사 확인` 바로 위에 문서형 심사 기록마크가 표시됩니다. 마크에는 현재 판정, 조치 건수, 대상 저장소와 고정 commit 또는 폴더 콘텐츠 지문, EAS Offchain v2 연계 규격과 실제 서명 상태가 함께 표시됩니다. 현재처럼 EAS proof가 없는 출력본은 `EAS UID·서명 없음`으로 명시되고, 인쇄본의 모든 페이지 상단에는 작은 `EDUSAFETY REPORT · UNSIGNED` 마크와 commit 또는 콘텐츠 지문이 반복됩니다. 현재 보고서의 저장소·commit과 일치하는 검증된 EAS proof가 전달된 경우에만 상단 참조값이 상태가 포함된 EAS UID로 바뀝니다. 페이지별 UID는 같은 증명을 가리키는 참조값이며 각 페이지를 별도로 서명한 값은 아닙니다. EAS Offchain v2는 가스리스 전자서명 형식이며 온체인 거래나 정부·공공기관 인증을 의미하지 않습니다.
 
-동일 subject의 기존 인증은 repository ID와 정책 hash로 먼저 조회해 불필요한 재분석과 재서명을 피합니다. 공개 발급 요청은 IP별 분당 6회, 프로세스 전체 동시 분석 4건으로 제한하며 대기열을 무한히 만들지 않습니다. 관리자 로그인은 IP·정규화된 계정별 시도 횟수와 동시 scrypt 검증 수를 함께 제한합니다. 이 내장 제한은 프로세스 단위의 기본 방어이므로 여러 인스턴스를 운영할 때는 신뢰 가능한 reverse proxy나 API gateway의 공유 제한도 함께 구성해야 합니다.
+동일 subject의 기존 인증은 repository ID와 정책 hash로 먼저 조회해 불필요한 재분석과 재서명을 피합니다. 공개 발급 요청은 IP별 분당 6회, 프로세스 전체 동시 분석 4건으로 제한하며 대기열을 무한히 만들지 않습니다. 관리자 로그인은 IP·정규화된 계정별 시도 횟수와 동시 scrypt 검증 수를 함께 제한합니다. 공개 검증(`GET /api/badges/:uid`·배지 SVG)은 IP별 분당 240회로 제한하고, 저장소의 현재 HEAD 조회 결과를 60초(조회 실패는 10초) 동안 재사용해 검증 요청이 몰려도 GitHub API 한도를 소진하지 않게 합니다. 따라서 새 commit이 올라온 직후 최대 60초 동안은 검증 화면이 이전 상태를 보일 수 있습니다(발급 직후 응답은 캐시를 쓰지 않습니다). 예상하지 못한 서버 오류는 요청 본문·헤더·쿼리 없이 메서드·경로·오류 이름과 메시지만 표준 오류 출력에 한 줄 JSON으로 남깁니다. 이 내장 제한은 프로세스 단위의 기본 방어이므로 여러 인스턴스를 운영할 때는 신뢰 가능한 reverse proxy나 API gateway의 공유 제한도 함께 구성해야 합니다.
 
 통과 결과는 canonical JSON으로 만들고 ABI `string`으로 인코딩합니다. EIP-712 `Attest` 메시지는 EAS Offchain v2 필드 순서를 고정하며, 암호학적으로 안전한 32바이트 salt를 매번 생성합니다. UID는 EAS v2 규칙으로 별도 계산합니다.
 
