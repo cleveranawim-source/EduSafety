@@ -4,10 +4,10 @@
 // 항목 수·카테고리는 심사 웹앱과 같은 정본(skill/edusafe/rules/items.json)에서 읽는다.
 import core from '../../skill/edusafe/rules/items.json' with { type: 'json' }
 
-const VERSION = '0.2.0'
-const ZIP_SHA256 = 'd4edfd15e1f13c183600059dd3b9de300518ee7592a64f96c9439b3a6f7a11ed'
-const SKILL_DIGEST = 'sha256:615106c0eea9e450f365f364b7310812ad3e961fd057a28d207b5cc34be4a66e'
-const ZIP_SIZE = '262KB'
+const VERSION = '0.2.1'
+const ZIP_SHA256 = 'ac4a92d71a8148671de2d4641588a503651f478356657aae2b50b6a00f2d5098'
+const SKILL_DIGEST = 'sha256:eb01e5bb6e038e3919e7698f6aede1886056b515bc873ccbca33577796d38ae3'
+const ZIP_SIZE = '266KB'
 // 게시 파일명은 버전을 빼고 `edusafe.zip` 으로 둔다. 압축을 풀면 대부분의 도구가
 // 파일명과 같은 폴더를 만들기 때문에, 교사가 이름을 바꾸지 않아도 바로 `edusafe/` 가
 // 나온다. zip 안에 edusafe/ 를 한 겹 넣는 방법은 Windows 에서 edusafe-v<버전>\edusafe\

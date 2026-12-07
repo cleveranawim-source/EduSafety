@@ -51,42 +51,66 @@ const VALUE_STOP = /[\s'"`,;)\]}]/
 // ① 매치에 바로 붙은 연속 문자 (VITE_API_SECRET=sk-live-…)
 // ② 공백을 사이에 둔 대입값 (VITE_API_SECRET = "…" · { NEXT_PUBLIC_AI_TOKEN: "…" })
 //    — ① 만으로는 등호 앞 공백에서 멈춰 값이 그대로 남는다(리뷰 발견 1, node 로 실측).
-function endOfValue(text, from) {
-  // ① 은 대입 기호에서도 멈춘다. 여기서 `:` 를 삼켜 버리면 ② 가 대입을 알아보지 못해
-  //    { NEXT_PUBLIC_AI_TOKEN: "…" } 형태의 값이 그대로 남는다.
-  let end = from
-  while (end < text.length && !VALUE_STOP.test(text[end]) && text[end] !== '=' && text[end] !== ':') end += 1
-
-  let probe = end
-  while (probe < text.length && /\s/.test(text[probe])) probe += 1
-  if (probe >= text.length || (text[probe] !== '=' && text[probe] !== ':')) return end
-
-  probe += 1
-  while (probe < text.length && /\s/.test(text[probe])) probe += 1
-  const quote = text[probe]
-  if (quote === '"' || quote === "'" || quote === '`') {
-    probe += 1
-    while (probe < text.length && text[probe] !== quote) probe += 1
-    if (probe < text.length) probe += 1 // 닫는 따옴표까지 포함
-    return probe
+//
+// 한 줄에 매치가 많으면 같은 구간을 매치마다 다시 훑게 된다 (값 끝 문자가 없는 20만 자 한 줄에
+// 매치 5천 개 → 6초). 한 규칙의 매치는 앞에서 뒤로 나오므로, 직전에 훑은 구간 [from, to] 를
+// 기억해 두고 그 안에서 시작하는 탐색은 같은 끝을 바로 돌려준다.
+function scanMemo(text, stops) {
+  let seenFrom = -1
+  let seenTo = -1
+  return (from) => {
+    if (from >= seenFrom && from <= seenTo) return seenTo
+    let end = from
+    while (end < text.length && !stops(text[end])) end += 1
+    seenFrom = from
+    seenTo = end
+    return end
   }
-  while (probe < text.length && !VALUE_STOP.test(text[probe])) probe += 1
-  return probe
 }
 
-export function maskSecrets(text) {
+function valueEndFinder(text) {
+  // ① 은 대입 기호에서도 멈춘다. 여기서 `:` 를 삼켜 버리면 ② 가 대입을 알아보지 못해
+  //    { NEXT_PUBLIC_AI_TOKEN: "…" } 형태의 값이 그대로 남는다.
+  const attachedEnd = scanMemo(text, (ch) => VALUE_STOP.test(ch) || ch === '=' || ch === ':')
+  const bareValueEnd = scanMemo(text, (ch) => VALUE_STOP.test(ch))
+
+  // ① 의 끝이 같으면 ② 도 같다 — 붙어 있는 매치들이 뒤따르는 공백을 저마다 다시 세지 않게 한다.
+  let lastEnd = -1
+  let lastResult = -1
+  const remember = (end, result) => { lastEnd = end; lastResult = result; return result }
+
+  return (from) => {
+    const end = attachedEnd(from)
+    if (end === lastEnd) return lastResult
+
+    let probe = end
+    while (probe < text.length && /\s/.test(text[probe])) probe += 1
+    if (probe >= text.length || (text[probe] !== '=' && text[probe] !== ':')) return remember(end, end)
+
+    probe += 1
+    while (probe < text.length && /\s/.test(text[probe])) probe += 1
+    const quote = text[probe]
+    if (quote === '"' || quote === "'" || quote === '`') {
+      const close = text.indexOf(quote, probe + 1)
+      return remember(end, close === -1 ? text.length : close + 1) // 닫는 따옴표까지 포함
+    }
+    return remember(end, bareValueEnd(probe))
+  }
+}
+
+// 가릴 구간 [시작, 끝) 목록 — 시작 순으로 정렬되어 있고 서로 겹치지 않는다.
+function maskSpans(text) {
   const spans = []
+  const endOfValue = valueEndFinder(text)
   for (const rule of MASK_PATTERNS) {
     const flags = rule.pattern.flags.includes('g') ? rule.pattern.flags : rule.pattern.flags + 'g'
     const re = new RegExp(rule.pattern.source, flags)
     let m
     while ((m = re.exec(text)) !== null) {
       if (m[0] === '') { re.lastIndex += 1; continue }
-      spans.push([m.index, endOfValue(text, m.index + m[0].length)])
+      spans.push([m.index, endOfValue(m.index + m[0].length)])
     }
   }
-  if (spans.length === 0) return text
-
   spans.sort((a, b) => a[0] - b[0] || a[1] - b[1])
   const merged = []
   for (const span of spans) {
@@ -94,14 +118,57 @@ export function maskSecrets(text) {
     if (last && span[0] <= last[1]) last[1] = Math.max(last[1], span[1])
     else merged.push([span[0], span[1]])
   }
+  return merged
+}
 
+function applyMask(text, spans) {
+  if (spans.length === 0) return text
   let out = ''
   let cursor = 0
-  for (const [from, to] of merged) {
+  for (const [from, to] of spans) {
     out += text.slice(cursor, from) + maskValue(text.slice(from, to))
     cursor = to
   }
   return out + text.slice(cursor)
+}
+
+export function maskSecrets(text) {
+  return applyMask(text, maskSpans(text))
+}
+
+// 한 줄을 한 번만 가리고, 원문 위치를 가린 문장 위치로 옮기는 표를 함께 만든다.
+// hit 마다 줄 전체를 다시 가리면 (hit 수 × 줄 길이 × 마스킹 규칙 수) 만큼 일을 한다 —
+// 학생 기록 수천 건이 한 줄에 든 JSON 하나로 스캔이 몇 분씩 멈춘다(실측: 100건 6KB 에 17초).
+export function maskLine(text) {
+  const spans = maskSpans(text)
+  // shifts[i] = i 번째 구간까지 가렸을 때 뒤따르는 글자가 밀린 거리(음수면 당겨짐)
+  const shifts = []
+  let shift = 0
+  for (const [from, to] of spans) {
+    shift += maskValue(text.slice(from, to)).length - (to - from)
+    shifts.push(shift)
+  }
+  return { masked: applyMask(text, spans), spans, shifts }
+}
+
+// 원문 offset 이 가린 문장에서 어디인지. 가린 구간 안쪽이면 구간 시작에서 같은 거리만큼
+// 들어간 곳으로 보되, 가린 뒤의 길이(6자 + ****)를 넘지 않게 한다.
+function maskedOffset({ spans, shifts }, offset) {
+  // 시작이 offset 이하인 마지막 구간을 이분 탐색으로 찾는다
+  let low = 0
+  let high = spans.length
+  while (low < high) {
+    const mid = (low + high) >> 1
+    if (spans[mid][0] <= offset) low = mid + 1
+    else high = mid
+  }
+  const index = low - 1
+  if (index < 0) return offset
+  const before = index > 0 ? shifts[index - 1] : 0
+  const [from, to] = spans[index]
+  if (offset >= to) return offset + shifts[index]
+  const maskedLength = to - from + shifts[index] - before
+  return from + before + Math.min(offset - from, maskedLength)
 }
 
 // REQ-7.14 — 문서 파일 여부
@@ -195,12 +262,10 @@ function walk(root) {
 
 // 줄 전체를 먼저 마스킹한 뒤 창을 잘라낸다. 창을 먼저 자르면 경계에 걸친 시크릿이
 // 잘려 패턴에 걸리지 않고 조각이 그대로 남는다.
-function buildSnippet(lineText, offsetInLine) {
-  const masked = maskSecrets(lineText)
-  if (masked.length <= SNIPPET_MAX) return masked
-  const anchor = maskSecrets(lineText.slice(0, offsetInLine)).length
-  const from = Math.max(0, anchor - SNIPPET_LEAD)
-  return masked.slice(from, from + SNIPPET_MAX)
+function buildSnippet(line, offsetInLine) {
+  if (line.masked.length <= SNIPPET_MAX) return line.masked
+  const from = Math.max(0, maskedOffset(line, offsetInLine) - SNIPPET_LEAD)
+  return line.masked.slice(from, from + SNIPPET_MAX)
 }
 
 export function scanProject(root) {
@@ -221,6 +286,13 @@ export function scanProject(root) {
     // 파일 전체에 한 번에 적용하면 ^·$ 앵커가 파일 경계를 뜻하게 되어,
     // admin-data-columns 처럼 줄 단위 앵커를 쓰는 규칙이 마지막 줄에서만 맞는다(픽스처로 실측).
     const lines = file.text.split('\n').map((l) => l.replace(/\r$/, ''))
+    // 줄마다 마스킹 결과를 한 번만 만든다 (hit 이 난 줄만)
+    const maskedLines = new Map()
+    const maskedLineAt = (n) => {
+      let line = maskedLines.get(n)
+      if (line === undefined) { line = maskLine(lines[n]); maskedLines.set(n, line) }
+      return line
+    }
 
     for (const rule of activePattern) {
       // REQ-9.6 — 압축 파일에서는 scanMinified 규칙만 돌린다
@@ -237,7 +309,7 @@ export function scanProject(root) {
           hits.push({
             rule: rule.id, item: rule.item, subcheck: rule.subcheck, severity: rule.severity,
             file: file.path, line: n + 1,
-            snippet: buildSnippet(text, m.index),
+            snippet: buildSnippet(maskedLineAt(n), m.index),
             documentation: isDocumentation(file.path),
           })
           if (!re.global) break

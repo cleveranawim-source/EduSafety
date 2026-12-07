@@ -1,5 +1,5 @@
 {
-  "edusafe_version": "0.2.0",
+  "edusafe_version": "0.2.1",
   "rubric_version": "core-2",
   "normalization": {
     "separator": "/",
@@ -36,7 +36,7 @@
     },
     {
       "path": "rules/scan-rules.mjs",
-      "sha256": "704914e3bd23f3697ec71d97d6b7cac7b8a81ec1cbede8971e8d206ade46a354"
+      "sha256": "6d486d163ab25dd7d4ac44abcf2299a5fec92eec7c96f2a6e250cdf12426e9c0"
     },
     {
       "path": "rules/session.json",
@@ -44,7 +44,7 @@
     },
     {
       "path": "rules/version.json",
-      "sha256": "6c8b9b0a7597402742fb35c2a27a04e67238baa2d2fa845ebdc5fda1bedaef13"
+      "sha256": "23051a3d324537dd0bb619069d377dac8073601c79f876f3b1d518e6a260e39f"
     },
     {
       "path": "scripts/render.mjs",
@@ -52,12 +52,12 @@
     },
     {
       "path": "scripts/scan.mjs",
-      "sha256": "9e24f4da6952382343e257235f8e81598b25be0bd1f47bf083451d760039a175"
+      "sha256": "8f6449ab02a7a75d824c55c8f152ba6037f6543f05232abf7c2d39bb8395cbdc"
     },
     {
       "path": "templates/report.html",
       "sha256": "401be066cc59a91f12ebf15cfd52a7bc023caf871c813220772b82f97947ff35"
     }
   ],
-  "skill_digest": "sha256:615106c0eea9e450f365f364b7310812ad3e961fd057a28d207b5cc34be4a66e"
+  "skill_digest": "sha256:eb01e5bb6e038e3919e7698f6aede1886056b515bc873ccbca33577796d38ae3"
 }
