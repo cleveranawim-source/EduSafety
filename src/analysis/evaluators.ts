@@ -10,8 +10,95 @@ import type { SourceFile } from "../github/client.js";
 interface PatternRule {
   readonly id: string;
   readonly pattern: RegExp;
+  /**
+   * 정규식 대신 쓰는 선형 시간 탐색기. 매치 시작 위치를 오름차순으로 돌려준다.
+   * 공개 발급 API가 임의 저장소 내용에 규칙을 돌리므로, 입력 길이의 제곱으로 느려지는
+   * 정규식은 서버 전체를 멈추는 입구가 된다 — 그런 규칙은 여기로 옮긴다.
+   */
+  readonly findOffsets?: (content: string, limit: number) => readonly number[];
   readonly severity: FindingSeverity;
   readonly description: string;
+}
+
+/**
+ * `(?:Access-Control-Allow-Origin["']?\s*[:=]\s*["']\*|\bcors\s*\(\s*\{[^}]*origin\s*:\s*["']\*)` (gis)
+ * 와 같은 매치 시작 위치를 입력 길이에 비례하는 시간으로 찾는다.
+ *
+ * 원래 정규식은 닫는 중괄호가 없는 `cors({` 가 반복되면 시작점마다 파일 끝까지 다시 훑어
+ * 256KiB 파일 하나에 수 초, 수집 한도(8MiB)를 채우면 분 단위로 이벤트 루프를 붙잡았다.
+ */
+export function findWildcardCorsOffsets(content: string, limit = Number.POSITIVE_INFINITY): number[] {
+  const headerPattern = /Access-Control-Allow-Origin["']?\s*[:=]\s*["']\*/gi;
+  const corsCallPattern = /\bcors\s*\(\s*\{/gi;
+  const originPattern = /origin\s*:\s*["']\*/gi;
+
+  // `origin: "*"` 후보의 시작·끝 위치 (겹치지 않으므로 둘 다 오름차순).
+  const originStarts: number[] = [];
+  const originEnds: number[] = [];
+  for (const match of content.matchAll(originPattern)) {
+    const start = match.index ?? 0;
+    originStarts.push(start);
+    originEnds.push(start + match[0].length);
+  }
+
+  // bodyStart 이후 첫 `}` 위치. bodyStart 가 단조 증가하므로 전체 탐색량은 선형이다.
+  let knownBrace = -1;
+  const nextBrace = (from: number): number => {
+    if (knownBrace < from) {
+      const found = content.indexOf("}", from);
+      knownBrace = found < 0 ? Number.POSITIVE_INFINITY : found;
+    }
+    return knownBrace;
+  };
+  // `[^}]*` 는 탐욕적이므로 닫는 중괄호 앞의 마지막 후보에서 매치가 끝난다.
+  const lastOriginBefore = (bodyStart: number, brace: number): number => {
+    let low = 0;
+    let high = originStarts.length;
+    while (low < high) {
+      const middle = (low + high) >>> 1;
+      if ((originStarts[middle] ?? Number.POSITIVE_INFINITY) < brace) low = middle + 1;
+      else high = middle;
+    }
+    const index = low - 1;
+    return index >= 0 && (originStarts[index] ?? -1) >= bodyStart ? index : -1;
+  };
+
+  const offsets: number[] = [];
+  let position = 0;
+  let header: RegExpExecArray | null = null;
+  let headerStale = true;
+  let corsCall: { start: number; end: number } | null = null;
+  let corsStale = true;
+  while (offsets.length < limit) {
+    if (headerStale || (header !== null && header.index < position)) {
+      headerPattern.lastIndex = position;
+      header = headerPattern.exec(content);
+      headerStale = false;
+    }
+    if (corsStale || (corsCall !== null && corsCall.start < position)) {
+      corsCall = null;
+      corsCallPattern.lastIndex = Math.max(position, corsCallPattern.lastIndex);
+      for (let call = corsCallPattern.exec(content); call !== null; call = corsCallPattern.exec(content)) {
+        const bodyStart = call.index + call[0].length;
+        const originIndex = lastOriginBefore(bodyStart, nextBrace(bodyStart));
+        if (originIndex >= 0) {
+          corsCall = { start: call.index, end: originEnds[originIndex] ?? bodyStart };
+          break;
+        }
+      }
+      corsStale = false;
+    }
+    if (header !== null && (corsCall === null || header.index < corsCall.start)) {
+      offsets.push(header.index);
+      position = header.index + header[0].length;
+    } else if (corsCall !== null) {
+      offsets.push(corsCall.start);
+      position = corsCall.end;
+    } else {
+      break;
+    }
+  }
+  return offsets;
 }
 
 const SECRET_RULES: readonly PatternRule[] = [
@@ -76,8 +163,10 @@ const HTML_RULES: readonly PatternRule[] = [
 const CORS_RULES: readonly PatternRule[] = [
   {
     id: "CONFIG_WILDCARD_CORS",
+    // 기준 정의(정본). 실행은 같은 결과를 선형 시간에 내는 findOffsets 가 맡는다.
     pattern:
       /(?:Access-Control-Allow-Origin["']?\s*[:=]\s*["']\*|\bcors\s*\(\s*\{[^}]*origin\s*:\s*["']\*)/gis,
+    findOffsets: findWildcardCorsOffsets,
     severity: "HIGH",
     description: "무제한 origin을 허용하는 CORS 설정이 발견됐습니다.",
   },
@@ -90,18 +179,26 @@ function safeLocation(filePath: string, line?: number): string {
   return line === undefined ? `file:${pathHash}` : `file:${pathHash}:L${line}`;
 }
 
+function* matchOffsets(rule: PatternRule, content: string): Generator<number> {
+  if (rule.findOffsets !== undefined) {
+    yield* rule.findOffsets(content, MAX_MATCHES_PER_FILE_RULE);
+    return;
+  }
+  for (const match of content.matchAll(new RegExp(rule.pattern.source, rule.pattern.flags))) {
+    yield match.index ?? 0;
+  }
+}
+
 function scanPatterns(files: readonly SourceFile[], rules: readonly PatternRule[]): SafeFinding[] {
   const aggregated = new Map<string, SafeFinding>();
   let totalMatches = 0;
   let limitReached = false;
   scan: for (const file of files) {
     for (const rule of rules) {
-      const pattern = new RegExp(rule.pattern.source, rule.pattern.flags);
       let line = 1;
       let lastOffset = 0;
       let matchCount = 0;
-      for (const match of file.content.matchAll(pattern)) {
-        const offset = match.index ?? 0;
+      for (const offset of matchOffsets(rule, file.content)) {
         for (let index = lastOffset; index < offset; index += 1) {
           if (file.content.charCodeAt(index) === 10) line += 1;
         }
