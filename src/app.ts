@@ -109,6 +109,8 @@ export interface AppDependencies {
     readonly apiKey: string;
     readonly model: AnthropicModelId;
   }) => SecurityScanSummarizer;
+  /** 예상하지 못한 오류의 기록처. 기본은 stderr 한 줄 JSON (테스트 환경에서는 끈다). */
+  readonly logError?: UnexpectedErrorLogger;
 }
 
 export interface AppSecurityLimits {
@@ -123,6 +125,8 @@ export interface AppSecurityLimits {
   readonly securityScanAiMaxConcurrent: number;
   readonly securityScanMaxRequestsPerIp: number;
   readonly securityScanWindowMs: number;
+  readonly verifyMaxRequestsPerIp: number;
+  readonly verifyWindowMs: number;
   readonly maxTrackedKeys: number;
 }
 
@@ -138,6 +142,9 @@ const DEFAULT_SECURITY_LIMITS: AppSecurityLimits = {
   securityScanAiMaxConcurrent: 1,
   securityScanMaxRequestsPerIp: 3,
   securityScanWindowMs: 60_000,
+  // 공개 검증·SVG. README 에 붙은 인증마크는 이미지 프록시 몇 대가 대신 받아 가므로 넉넉히 둔다.
+  verifyMaxRequestsPerIp: 240,
+  verifyWindowMs: 60_000,
   maxTrackedKeys: 4_096,
 };
 
@@ -304,15 +311,41 @@ function rateLimited(
     | "ISSUE_RATE_LIMITED"
     | "ISSUE_CAPACITY_EXCEEDED"
     | "SECURITY_SCAN_RATE_LIMITED"
-    | "SECURITY_SCAN_CAPACITY_EXCEEDED",
+    | "SECURITY_SCAN_CAPACITY_EXCEEDED"
+    | "VERIFICATION_RATE_LIMITED",
   message: string,
 ): void {
   response.setHeader("Retry-After", String(Math.max(1, Math.ceil(retryAfterSeconds))));
   response.status(429).json({ error: { code, message } });
 }
 
+export type UnexpectedErrorLogger = (entry: {
+  readonly method: string;
+  readonly path: string;
+  readonly name: string;
+  readonly message: string;
+}) => void;
+
+const defaultUnexpectedErrorLogger: UnexpectedErrorLogger = (entry) => {
+  process.stderr.write(`${JSON.stringify({ level: "error", event: "unexpected_error", ...entry })}\n`);
+};
+
 export function createApp(dependencies: AppDependencies): express.Express {
   const { config, repository, sourceProvider } = dependencies;
+  const logError = dependencies.logError ?? (config.nodeEnv === "test" ? () => undefined : defaultUnexpectedErrorLogger);
+  const logUnexpectedError = (error: unknown, request: Request): void => {
+    try {
+      logError({
+        method: request.method,
+        // 경로만 남긴다 — 쿼리 문자열은 버린다.
+        path: request.path.slice(0, 200),
+        name: error instanceof Error ? error.name : typeof error,
+        message: (error instanceof Error ? error.message : "non-error value thrown").slice(0, 300),
+      });
+    } catch {
+      // 기록 실패가 응답을 막아서는 안 된다.
+    }
+  };
   const reviewRepository = dependencies.reviewRepository ?? new InMemoryReviewRepository();
   const now = dependencies.now ?? (() => new Date());
   const auth = new AdminAuth(config, now);
@@ -364,6 +397,12 @@ export function createApp(dependencies: AppDependencies): express.Express {
   const securityScanRateLimiter = new FixedWindowRateLimiter({
     limit: securityLimits.securityScanMaxRequestsPerIp,
     windowMs: securityLimits.securityScanWindowMs,
+    maxKeys: securityLimits.maxTrackedKeys,
+    now: rateLimitNow,
+  });
+  const verifyRateLimiter = new FixedWindowRateLimiter({
+    limit: securityLimits.verifyMaxRequestsPerIp,
+    windowMs: securityLimits.verifyWindowMs,
     maxKeys: securityLimits.maxTrackedKeys,
     now: rateLimitNow,
   });
@@ -754,7 +793,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
         });
         return;
       }
-      const verified = await verificationService.verify(result.badge);
+      const verified = await verificationService.verify(result.badge, { freshHead: true });
       response.status(result.existing ? 200 : 201).json({
         outcome: "ISSUED",
         existing: result.existing,
@@ -767,7 +806,21 @@ export function createApp(dependencies: AppDependencies): express.Express {
     }
   });
   app.use("/api/badges/:uid", (request, response, next) => {
-    if (request.method === "GET") response.locals.publicVerificationRequest = true;
+    if (request.method !== "GET") {
+      next();
+      return;
+    }
+    response.locals.publicVerificationRequest = true;
+    const admission = verifyRateLimiter.consume(requestClientKey(request));
+    if (!admission.allowed) {
+      rateLimited(
+        response,
+        admission.retryAfterSeconds,
+        "VERIFICATION_RATE_LIMITED",
+        "인증 검증 요청이 너무 많습니다. 잠시 후 다시 시도해 주세요.",
+      );
+      return;
+    }
     next();
   });
   app.get("/api/badges/:uid.svg", async (request, response) => {
@@ -803,12 +856,24 @@ export function createApp(dependencies: AppDependencies): express.Express {
   app.get("/verify/:uid", (_request, response) => response.sendFile(path.join(publicDirectory, "verify.html")));
   app.get("/demo", (_request, response) => response.sendFile(path.join(publicDirectory, "demo.html")));
   const staticOptions = { index: false, etag: true, maxAge: config.nodeEnv === "production" ? "1h" : 0 } as const;
+  // 관리자 화면 파일은 어떤 경로 표기로 요청해도 로그인 확인을 거친다. express.static 은 경로를 한 번 디코딩하고
+  // 정규화한 뒤 파일을 찾으므로(%2D · // · /./ · /x/../), 정확한 경로 하나만 막으면 같은 파일을 다른 표기로 꺼낼 수 있다.
   app.use((request, response, next) => {
-    if (/^\/admin-certification\.html$/i.test(request.path) && request.path !== "/admin-certification.html") {
-      response.redirect(303, "/admin-certification.html");
+    let decodedPath: string;
+    try {
+      decodedPath = decodeURIComponent(request.path);
+    } catch {
+      response.status(400).json({ error: { code: "REQUEST_PATH_INVALID", message: "요청 경로 형식이 올바르지 않습니다." } });
       return;
     }
-    next();
+    if (!/admin-certification\.html/i.test(decodedPath)) {
+      next();
+      return;
+    }
+    auth.requireAdminPage(request, response, () => {
+      response.setHeader("Cache-Control", "no-store");
+      response.sendFile(path.join(publicDirectory, "admin-certification.html"));
+    });
   });
   app.use(express.static(publicDirectory, staticOptions));
   app.use(express.static(clientDirectory, { ...staticOptions, index: "index.html" }));
@@ -817,7 +882,7 @@ export function createApp(dependencies: AppDependencies): express.Express {
     response.status(404).json({ error: { code: "NOT_FOUND", message: "요청한 경로를 찾을 수 없습니다." } });
   });
 
-  const errorHandler: ErrorRequestHandler = (error, _request, response, _next) => {
+  const errorHandler: ErrorRequestHandler = (error, request, response, _next) => {
     if (response.headersSent) return;
     if ((error as { type?: string }).type === "entity.too.large") {
       response.status(413).json({ error: { code: "REQUEST_TOO_LARGE", message: "요청 본문이 너무 큽니다." } });
@@ -851,6 +916,9 @@ export function createApp(dependencies: AppDependencies): express.Express {
       response.status(mapped.status).json({ error: { code: mapped.code, message: error.message } });
       return;
     }
+    // 예상하지 못한 오류는 운영자가 볼 수 있게 남긴다. 요청 본문·헤더·쿼리는 남기지 않는다
+    // (본문에는 관리자 비밀번호나 요청별 Anthropic API 키가 들어 있을 수 있다).
+    logUnexpectedError(error, request);
     if (response.locals.publicVerificationRequest === true) {
       response.status(503).json({
         status: "UNVERIFIED",

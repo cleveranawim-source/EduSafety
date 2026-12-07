@@ -3,6 +3,11 @@
 // maskSecret: 발견 스니펫에서 비밀값을 가린다 (신뢰성 원칙 7과 같은 정신)
 // skipFiles / skipLine: 실심사에서 확인된 오탐(문서 파일 안의 예시, XML 네임스페이스 URL 등)을 걸러낸다.
 // ruleFor: 이 규칙이 참고 입력이 되는 코어 루브릭 항목(core-2 id — skill/edusafe/rules/items.json)
+//
+// 성능 원칙 — 심사 대상 코드는 신뢰할 수 없는 입력이고, 압축된 파일은 한 줄이 2MB일 수 있다.
+// 끝을 못 찾으면 시작점마다 줄 끝까지 다시 훑는 표현(예: [^)]* · [^>]* · 길이 제한 없는 문자 묶음)은
+// 줄 길이의 제곱으로 느려져 심사자 브라우저를 멈춘다. 그런 자리는 {0,N}으로 길이를 제한한다
+// (tests/scanRulePerformance.test.js 가 규칙 전체를 악성 입력으로 잰다).
 export const SEVERITIES = {
   critical: { label: '심각', color: 'var(--danger)' },
   warning: { label: '경고', color: 'var(--warn)' },
@@ -14,7 +19,7 @@ const DOC_FILES = /(^|\/)(LICENSE|LICENCE|README|CHANGELOG|NOTICE)[^/]*$|\.(md|t
 const FIREBASE_CONFIG = /authDomain|projectId|messagingSenderId|initializeApp\s*\(/
 // 예시·템플릿 환경변수 파일은 자리표시자라서 발견 대상이 아니다 (마스킹은 패턴 기준이라 그대로 적용된다).
 const ENV_TEMPLATE = /\.env\.(example|sample|template|dist)$/i
-const PLACEHOLDER_VALUE = /your[_-]?|xxx|example|placeholder|change[_-]?me|<[^>]*>|\.\.\.|\*{3,}|PUBLIC|PUBLISHABLE|ANON_KEY|SITE_KEY|RECAPTCHA/i
+const PLACEHOLDER_VALUE = /your[_-]?|xxx|example|placeholder|change[_-]?me|<[^>]{0,80}>|\.\.\.|\*{3,}|PUBLIC|PUBLISHABLE|ANON_KEY|SITE_KEY|RECAPTCHA/i
 
 const rules = [
   // ── 비밀키 노출 (L0 기본선) ──
@@ -30,7 +35,7 @@ const rules = [
     fix: 'Firebase 웹 키 자체는 비밀이 아닙니다. 보안은 Firestore/RTDB 규칙과 App Check가 담당하니 그쪽을 확인하세요.' },
   { id: 'openai-key', severity: 'critical', maskSecret: true, ruleFor: 'R-secrets',
     title: 'OpenAI API 키가 코드에 노출됨',
-    pattern: /sk-(?:proj-)?[A-Za-z0-9_-]{20,}T3BlbkFJ[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{40,}/g,
+    pattern: /sk-(?:proj-)?[A-Za-z0-9_-]{20,200}T3BlbkFJ[A-Za-z0-9_-]{20,}|sk-proj-[A-Za-z0-9_-]{40,}/g,
     fix: '지금 바로 키를 폐기하고, 서버(프록시)를 거쳐 호출하세요.' },
   { id: 'anthropic-key', severity: 'critical', maskSecret: true, ruleFor: 'R-secrets',
     title: 'Anthropic(Claude) API 키가 코드에 노출됨',
@@ -62,7 +67,7 @@ const rules = [
     fix: '키를 폐기·재발급하고 git 기록에서도 제거하세요.' },
   { id: 'jwt-hardcoded', severity: 'warning', maskSecret: true, ruleFor: 'R-secrets',
     title: 'JWT 토큰이 코드에 하드코딩됨',
-    pattern: /eyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/g,
+    pattern: /eyJ[A-Za-z0-9_-]{10,1000}\.eyJ[A-Za-z0-9_-]{10,8192}\.[A-Za-z0-9_-]{10,}/g,
     fix: '토큰은 로그인 시 서버가 발급해야 합니다 — 코드에 박힌 토큰은 폐기하세요.' },
   { id: 'supabase-service-role', severity: 'critical', maskSecret: true, ruleFor: 'R-secrets',
     title: 'Supabase service_role 키 사용 흔적',
@@ -82,20 +87,20 @@ const rules = [
     title: '환경변수 파일(.env)의 비밀값이 저장소에 포함됨 (KEY=값)',
     // 값이 리터럴일 때만 잡는다. 따옴표 없는 값은 .env·셸처럼 '=' 양옆에 공백이 없을 때만 리터럴로 본다 —
     // 코드의 SECRET_KEY = os.environ[...] 같은 식(올바른 방법)과 ${VAR}·$(...) 치환은 비밀값이 아니다.
-    pattern: /^\s*(?:export\s+|-\s+)?[A-Z0-9_]*(?:SECRET|PASSWORD|PASSWD|TOKEN|API_?KEY|PRIVATE_KEY|SERVICE_ROLE|ACCESS_KEY|_PW|_KEY)(?:\s*=\s*(?:"([^"\n$`]{6,})"|'([^'\n]{6,})')|=([^\s'"#$`(){}[\]]{6,}))/gm,
+    pattern: /^[^\S\n]*(?:export\s+|-\s+)?[A-Z0-9_]{0,80}(?:SECRET|PASSWORD|PASSWD|TOKEN|API_?KEY|PRIVATE_KEY|SERVICE_ROLE|ACCESS_KEY|_PW|_KEY)(?:\s*=\s*(?:"([^"\n$`]{6,})"|'([^'\n]{6,})')|=([^\s'"#$`(){}[\]]{6,}))/gm,
     skipFiles: (path) => DOC_FILES.test(path) || ENV_TEMPLATE.test(path),
     skipLine: PLACEHOLDER_VALUE,
     fix: '.env 파일은 .gitignore에 넣고 저장소에서 제거하세요. 이미 올라간 값은 폐기·재발급하세요.' },
   { id: 'connection-string-credentials', severity: 'critical', maskSecret: true, ruleFor: 'R-secrets',
     title: 'DB·서비스 접속 문자열에 비밀번호 포함 (user:password@host)',
     // 사용자·비밀번호 자리에 ${...} 치환이 오면 코드가 환경변수를 쓰는 것이므로 제외, '/'가 끼면 포트·경로다.
-    pattern: /\b[a-z][a-z0-9+.-]*:\/\/[^\s:/@'"`${}]+:([^\s@'"`${}/]{3,})@/gi,
+    pattern: /\b[a-z][a-z0-9+.-]{0,31}:\/\/[^\s:/@'"`${}]{1,256}:([^\s@'"`${}/]{3,256})@/gi,
     skipFiles: (path) => DOC_FILES.test(path) || ENV_TEMPLATE.test(path),
-    skipLine: /:(?:password|pass|pwd|secret|change-?me|example|your[\w-]*|x+|\*+|<[^>]*>|\[[^\]]*\]|\$\{?[A-Z_]+\}?)@/i,
+    skipLine: /:(?:password|pass|pwd|secret|change-?me|example|your[\w-]{0,80}|x{1,80}|\*{1,80}|<[^>]{0,80}>|\[[^\]]{0,80}\]|\$\{?[A-Z_]{1,80}\}?)@/i,
     fix: '접속 문자열은 서버 환경변수에만 두고, 노출됐다면 비밀번호를 바꾸세요.' },
   { id: 'vite-env-secret', severity: 'warning', ruleFor: 'R-secrets',
     title: 'VITE_ 접두 환경변수에 비밀값 (빌드 결과물에 그대로 노출됨)',
-    pattern: /VITE_[A-Z0-9_]*(?:SECRET|PRIVATE|SERVICE_ROLE|PASSWORD)/g,
+    pattern: /VITE_[A-Z0-9_]{0,80}(?:SECRET|PRIVATE|SERVICE_ROLE|PASSWORD)/g,
     fix: 'VITE_ 변수는 브라우저 번들에 포함됩니다. 비밀값은 서버 전용 환경변수로 옮기세요.' },
 
   // ── 열린 DB·권한 (L0 기본선) ──
@@ -111,11 +116,11 @@ const rules = [
     fix: '개인정보가 있다면 읽기에도 인증·범위 제한을 두세요.' },
   { id: 'prompt-password-gate', severity: 'warning', ruleFor: 'S-teacher-gate',
     title: 'prompt()로 비밀번호를 묻는 클라이언트 게이트',
-    pattern: /prompt\s*\(\s*['"`][^'"`]*(?:비밀번호|password|암호|passcode)/gi,
+    pattern: /prompt\s*\(\s*['"`][^'"`]{0,300}(?:비밀번호|password|암호|passcode)/gi,
     fix: '브라우저에서 묻는 비밀번호는 코드를 열면 보입니다. 서버 인증(로그인)으로 바꾸세요.' },
   { id: 'client-role-flag', severity: 'warning', ruleFor: 'S-teacher-gate',
     title: '역할(교사/관리자) 구분을 localStorage 값으로 처리',
-    pattern: /localStorage\.(?:getItem|setItem)\s*\(\s*['"`][^'"`]*(?:role|admin|teacher|isAdmin|mode)/gi,
+    pattern: /localStorage\.(?:getItem|setItem)\s*\(\s*['"`][^'"`]{0,200}(?:role|admin|teacher|isAdmin|mode)/gi,
     fix: '역할은 서버가 세션·토큰으로 판단해야 합니다. 클라이언트 값은 누구나 바꿀 수 있습니다.' },
   { id: 'cors-wildcard', severity: 'warning', ruleFor: 'R-server-guard',
     title: 'CORS 전체 허용(Access-Control-Allow-Origin: *)',
@@ -123,7 +128,7 @@ const rules = [
     fix: '허용할 출처를 명시하세요. 인증 정보가 오가는 API에 *는 위험합니다.' },
   { id: 'sql-string-concat', severity: 'warning', ruleFor: 'S-injection',
     title: 'SQL 문을 문자열 연결로 조립',
-    pattern: /['"`]\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^'"`\n]*['"`]\s*\+\s*[A-Za-z_$]/gi,
+    pattern: /['"`]\s*(?:SELECT|INSERT|UPDATE|DELETE)\b[^'"`\n]{0,1000}['"`]\s*\+\s*[A-Za-z_$]/gi,
     fix: '파라미터 바인딩(prepared statement)을 쓰세요.' },
 
   // ── 위험한 코드 실행·XSS류 ──
@@ -137,11 +142,15 @@ const rules = [
     fix: '문자열로 코드를 만들지 말고 일반 함수로 바꾸세요.' },
   { id: 'innerhtml-dynamic', severity: 'warning', ruleFor: 'S-injection',
     title: 'innerHTML에 변수 삽입',
-    pattern: /\.innerHTML\s*[+]?=\s*(?!['"`]\s*['"`])[^'"\n;]*(?:\$\{|\+|[A-Za-z_$][\w$]*\s*;?\s*$)/g,
+    // 값 앞부분에 문자열 리터럴이 와도 본다 — 가장 흔한 형태인 '<b>' + name 을 놓치지 않게.
+    // 비교(===)는 대입이 아니므로 제외한다.
+    pattern: /\.innerHTML\s*\+?=(?!=)\s*(?!['"`]\s*['"`])(?:[^'"\n;]|'[^'\n]{0,300}'|"[^"\n]{0,300}"){0,400}?(?:\$\{|\+|(?<![\w$])[A-Za-z_$][\w$]*\s*(?:;\s*)?$)/g,
     fix: 'textContent를 쓰거나, HTML이 꼭 필요하면 이스케이프 처리하세요.' },
   { id: 'insert-adjacent-html', severity: 'warning', ruleFor: 'S-injection',
     title: 'insertAdjacentHTML/outerHTML에 동적 값',
-    pattern: /(?:insertAdjacentHTML\s*\([^)]*,\s*(?![`'"])|\.outerHTML\s*=\s*(?![`'"]))/g,
+    // 동적 값 = 따옴표로 시작하지 않는 값, 리터럴 + 무언가, ${}가 든 템플릿. 고정 문자열 하나는 잡지 않는다
+    // (예전 식은 쉼표·등호 뒤에 공백만 있어도 고정 문자열을 동적 값으로 잡았다).
+    pattern: /(?:insertAdjacentHTML\s*\(\s*[^,)\n]{0,100},|\.outerHTML\s*=(?!=))\s*(?:(?=[^\s`'"])|(?:'[^'\n]{0,500}'|"[^"\n]{0,500}")\s*\+|`[^`\n]{0,500}\$\{)/g,
     fix: '동적 값은 textContent나 DOM API로 넣으세요.' },
   { id: 'dangerously-set-html', severity: 'warning', ruleFor: 'S-injection',
     title: 'React dangerouslySetInnerHTML 사용',
@@ -157,11 +166,12 @@ const rules = [
     fix: 'javascript: 링크 대신 이벤트 핸들러를 쓰세요.' },
   { id: 'postmessage-wildcard', severity: 'warning', ruleFor: 'S-injection',
     title: 'postMessage 대상 출처를 *로 지정',
-    pattern: /postMessage\s*\([^)]*,\s*['"]\*['"]\s*\)/g,
+    pattern: /postMessage\s*\([^)]{0,300},\s*['"]\*['"]\s*\)/g,
     fix: '메시지를 받을 출처를 명시하세요.' },
   { id: 'target-blank-noopener', severity: 'info', ruleFor: 'S-injection',
     title: 'target="_blank" 링크에 rel="noopener" 없음',
-    pattern: /target\s*=\s*['"]_blank['"](?![^>]*rel\s*=\s*['"][^'"]*noopener)/gi,
+    // rel 이 target 앞에 있든 뒤에 있든 같은 태그 안이면 인정한다 (noreferrer 는 noopener 를 포함한다).
+    pattern: /target\s*=\s*['"]_blank['"](?<!\brel\s*=\s*['"][^'"\n>]{0,100}(?:noopener|noreferrer)[^>\n]{0,300})(?![^>]{0,500}\brel\s*=\s*['"][^'"]{0,100}(?:noopener|noreferrer))/gi,
     fix: 'rel="noopener noreferrer"를 추가하세요.' },
 
   // ── 개인정보·민감정보 ──
@@ -180,11 +190,11 @@ const rules = [
     fix: '실제 연락처가 코드·데이터에 남아 있으면 제거하세요.' },
   { id: 'localstorage-personal', severity: 'warning', ruleFor: 'S-shared-device',
     title: 'localStorage에 개인정보 저장',
-    pattern: /localStorage\.setItem\s*\(\s*['"`][^'"`]*(?:name|이름|phone|전화|email|birth|생년|학번|student)/gi,
+    pattern: /localStorage\.setItem\s*\(\s*['"`][^'"`]{0,200}(?:name|이름|phone|전화|email|birth|생년|학번|student)/gi,
     fix: '공용 기기에 남는 개인정보입니다. 세션 종료 시 지우거나 서버에만 보관하세요.' },
   { id: 'console-log-personal', severity: 'info', ruleFor: 'S-log-pii',
     title: 'console.log에 개인정보로 보이는 값 출력',
-    pattern: /console\.log\s*\([^)\n]*(?:이름|phone|전화|email|jumin|주민|password|비밀번호)/gi,
+    pattern: /console\.log\s*\([^)\n]{0,300}(?:이름|phone|전화|email|jumin|주민|password|비밀번호)/gi,
     fix: '개인정보를 콘솔에 남기지 마세요 — 브라우저 로그는 누구나 볼 수 있습니다.' },
   { id: 'geolocation-camera', severity: 'info', ruleFor: 'S-sensitive',
     title: '위치·카메라·마이크 권한 사용',
@@ -217,7 +227,7 @@ const rules = [
     fix: '정답은 서버에서 채점하세요. 클라이언트에 있으면 F12로 볼 수 있습니다.' },
   { id: 'score-localstorage', severity: 'warning', ruleFor: 'R-score-forge',
     title: '점수·랭킹을 localStorage/클라이언트가 직접 기록',
-    pattern: /localStorage\.setItem\s*\(\s*['"`][^'"`]*(?:score|점수|rank|랭킹|level|레벨)/gi,
+    pattern: /localStorage\.setItem\s*\(\s*['"`][^'"`]{0,200}(?:score|점수|rank|랭킹|level|레벨)/gi,
     fix: '점수는 서버가 계산·기록해야 위조를 막을 수 있습니다.' },
 ]
 

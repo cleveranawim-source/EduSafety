@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  ANTHROPIC_MODELS,
+  ANTHROPIC_MODEL_IDS,
+  ANTHROPIC_SUMMARY_MAX_TOKENS,
   ANTHROPIC_SUMMARY_TIMEOUT_MS,
+  DEFAULT_ANTHROPIC_MODEL,
   createAnthropicSecuritySummarizer,
 } from "../../src/security-scan/anthropic-summary.js";
 import {
@@ -399,19 +403,21 @@ describe("Anthropic security summary", () => {
     });
   });
 
-  it.each([
-    "claude-sonnet-5",
-    "claude-haiku-4-5-20251001",
-    "claude-opus-5",
-  ] as const)("keeps the bounded structured summary in no-thinking mode for %s", async (model) => {
+  it.each(ANTHROPIC_MODEL_IDS)("sends a bounded structured summary request with room for thinking: %s", async (model) => {
     const summarize = createAnthropicSecuritySummarizer({
       apiKey: "test-anthropic-key",
       model,
       fetch: async (_input, init) => {
         const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
         expect(body.model).toBe(model);
-        expect(body.max_tokens).toBe(600);
+        // 생각 토큰도 max_tokens 에 포함된다 — 본문 크기에 딱 맞춘 한도는 요약을 통째로 잘라 버린다.
+        expect(body.max_tokens).toBe(ANTHROPIC_SUMMARY_MAX_TOKENS);
+        expect(ANTHROPIC_SUMMARY_MAX_TOKENS).toBeGreaterThanOrEqual(2_000);
+        // 현행 모델은 thinking 을 끄는 요청을 400 으로 거절한다 — 필드를 보내지 않고 effort 로 낮춘다.
         expect(body.thinking).toBeUndefined();
+        const outputConfig = body.output_config as { effort?: string };
+        // effort 를 받지 않는 것은 Haiku 4.5 뿐이다 (Haiku 5.5 는 받는다).
+        expect(outputConfig.effort).toBe(model === "claude-haiku-4-5-20251001" ? undefined : "low");
         return completedAnthropicResponse("간단한 요약", []);
       },
     });
@@ -422,6 +428,19 @@ describe("Anthropic security summary", () => {
       findings: [],
       safetyIdentifier: "scan_user",
     })).resolves.toEqual({ overview: "간단한 요약", priorityActions: [] });
+  });
+
+  it("offers only current-generation models and still accepts the previous ones", () => {
+    expect(DEFAULT_ANTHROPIC_MODEL).toBe("claude-sonnet-5-5");
+    expect(ANTHROPIC_MODELS.map(({ id }) => id)).toEqual([
+      "claude-sonnet-5-5",
+      "claude-haiku-5-5",
+      "claude-opus-5-5",
+      "claude-fable-5-2",
+    ]);
+    for (const legacy of ["claude-sonnet-5", "claude-haiku-4-5-20251001", "claude-opus-5", "claude-fable-5-1"]) {
+      expect(ANTHROPIC_MODEL_IDS).toContain(legacy);
+    }
   });
 
   it("rejects an incomplete model response instead of marking AI as used", async () => {

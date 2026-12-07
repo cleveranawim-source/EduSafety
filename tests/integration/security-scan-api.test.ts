@@ -226,6 +226,10 @@ describe("security scan API", () => {
   });
 
   it.each([
+    "claude-sonnet-5-5",
+    "claude-haiku-5-5",
+    "claude-opus-5-5",
+    "claude-fable-5-2",
     "claude-sonnet-5",
     "claude-haiku-4-5-20251001",
     "claude-opus-5",

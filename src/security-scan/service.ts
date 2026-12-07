@@ -612,6 +612,35 @@ function attributeValue(attributes: string, name: string): string | null {
   return match ? (match[1] ?? match[2] ?? match[3] ?? "") : null;
 }
 
+/**
+ * `<script …>…</script>` 쌍을 문서 순서대로, 입력 길이에 비례하는 시간으로 찾는다.
+ * `/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi` 와 같은 쌍을 돌려주지만, 그 정규식은 닫히지 않는
+ * `<script` 가 반복되는 응답에서 시작점마다 끝까지 다시 훑어 256 KiB 에 수 초씩 이벤트 루프를 붙잡았다.
+ * 점검 대상이 돌려주는 HTML 은 신뢰할 수 없는 입력이다.
+ */
+export function* scriptElements(html: string): Generator<{ readonly attributes: string; readonly body: string }> {
+  const openPattern = /<script\b/gi;
+  const closePattern = /<\/script\s*>/gi;
+  let position = 0;
+  for (;;) {
+    openPattern.lastIndex = position;
+    const open = openPattern.exec(html);
+    if (open === null) return;
+    const attributesStart = open.index + open[0].length;
+    // 여기서 `>` 나 닫는 태그가 없으면 그 뒤의 어떤 여는 태그도 짝을 찾지 못한다.
+    const attributesEnd = html.indexOf(">", attributesStart);
+    if (attributesEnd < 0) return;
+    closePattern.lastIndex = attributesEnd + 1;
+    const close = closePattern.exec(html);
+    if (close === null) return;
+    yield {
+      attributes: html.slice(attributesStart, attributesEnd),
+      body: html.slice(attributesEnd + 1, close.index),
+    };
+    position = close.index + close[0].length;
+  }
+}
+
 function analyzeBrowserSource(html: string, target: URL): BrowserSourceAnalysis {
   let mixedContentUrls = 0;
   let javascriptUrls = 0;
@@ -628,12 +657,11 @@ function analyzeBrowserSource(html: string, target: URL): BrowserSourceAnalysis 
   const scriptCount = [...html.matchAll(/<script\b/gi)].length;
   let inlineDangerousSinks = 0;
   let externalScriptsWithoutIntegrity = 0;
-  const scriptPattern = /<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi;
-  for (const match of html.matchAll(scriptPattern)) {
-    const attributes = match[1] ?? "";
+  for (const script of scriptElements(html)) {
+    const attributes = script.attributes;
     const source = attributeValue(attributes, "src");
     if (source === null) {
-      inlineDangerousSinks += [...(match[2] ?? "").matchAll(
+      inlineDangerousSinks += [...script.body.matchAll(
         /\beval\s*\(|\bnew\s+Function\s*\(|\bdocument\s*\.\s*write(?:ln)?\s*\(/gi,
       )].length;
       continue;
@@ -709,7 +737,10 @@ function sourceFindings(analysis: BrowserSourceAnalysis): readonly SecurityFindi
   ];
 }
 
-function evaluate(probe: ProbeResult, target: URL): readonly SecurityFinding[] {
+function evaluate(
+  probe: ProbeResult,
+  sourceAnalysis: BrowserSourceAnalysis | null,
+): readonly SecurityFinding[] {
   const hsts = header(probe.headers, "strict-transport-security");
   const csp = header(probe.headers, "content-security-policy");
   const cspPolicy = cspDirectives(csp);
@@ -821,10 +852,9 @@ function evaluate(probe: ProbeResult, target: URL): readonly SecurityFinding[] {
       true,
     ),
   ];
-  const html = probe.source?.html;
-  return html === null || html === undefined
+  return sourceAnalysis === null
     ? headerFindings
-    : [...headerFindings, ...sourceFindings(analyzeBrowserSource(html, target))];
+    : [...headerFindings, ...sourceFindings(sourceAnalysis)];
 }
 
 function riskLevel(findings: readonly SecurityFinding[]): SecurityRiskLevel {
@@ -916,12 +946,12 @@ export class PassiveSecurityScanService implements SecurityScanRunner {
         "대상 HTTPS 응답 시간이 제한을 초과했습니다.",
       ),
     );
-    const findings = evaluate(probe, target);
+    // 응답 HTML 은 한 번만 분석한다 (판정과 요약이 같은 결과를 쓴다).
+    const html = probe.source?.html;
+    const sourceAnalysis = html === null || html === undefined ? null : analyzeBrowserSource(html, target);
+    const findings = evaluate(probe, sourceAnalysis);
     const level = riskLevel(findings);
     const activeCount = findings.filter(({ status }) => status !== "pass").length;
-    const sourceAnalysis = probe.source?.html === null || probe.source?.html === undefined
-      ? { scriptCount: 0, formCount: 0 }
-      : analyzeBrowserSource(probe.source.html, target);
     const scan: SecurityScanResult = {
       targetUrl: normalizedTargetUrl,
       targetOrigin,
@@ -939,8 +969,8 @@ export class PassiveSecurityScanService implements SecurityScanRunner {
         analyzed: probe.source?.html !== null && probe.source?.html !== undefined,
         bytesInspected: probe.source?.bytesInspected ?? 0,
         truncated: probe.source?.truncated ?? false,
-        scriptCount: sourceAnalysis.scriptCount,
-        formCount: sourceAnalysis.formCount,
+        scriptCount: sourceAnalysis?.scriptCount ?? 0,
+        formCount: sourceAnalysis?.formCount ?? 0,
       },
       limitations: SECURITY_SCAN_LIMITATIONS,
     };

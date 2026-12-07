@@ -24,7 +24,9 @@ const DATA_LIKE_EXT = /\.(json|txt|xml|ya?ml|md)$/i
 const PERSON_KEY = /(phone|전화|연락처|birth|생년|주민|rrn|jumin|학번|student_?(?:id|no|num)|email|이메일|address|주소|parent|보호자|학부모)/i
 const NAME_KEY = /^(?:name|이름|성명|student_?name)$/i
 const CLASS_KEY = /(class|반|grade|학년|number|번호|seat)/i
-const PII_PATTERN = /\b01[016789]-?\d{3,4}-?\d{4}\b|\b\d{6}-[1-4]\d{6}\b|[\w.+-]+@[\w-]+\.[a-z]{2,}/gi
+// 이메일 부분은 길이를 제한한다 — 제한이 없으면 '@' 없는 긴 영숫자 덩어리(해시·base64url)에서
+// 시작점마다 덩어리 끝까지 다시 훑어 수백 KB 파일 하나로 심사자 브라우저가 멈춘다.
+const PII_PATTERN = /\b01[016789]-?\d{3,4}-?\d{4}\b|\b\d{6}-[1-4]\d{6}\b|[\w.+-]{1,64}@[\w-]{1,255}\.[a-z]{2,}/gi
 const LOW_PRIORITY = /(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|\.min\.(js|css)|bundle\.js)$/i
 const HIGH_PRIORITY = /(^\.env|\.rules$|firestore|firebase\.json|vercel\.json|netlify|supabase|config|package\.json|index\.html)/i
 

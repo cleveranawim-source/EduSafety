@@ -301,3 +301,59 @@ describe("compressed request bodies", () => {
       .expect(201);
   });
 });
+
+describe("public verification limits and error reporting", () => {
+  const uid = `0x${"ab".repeat(32)}`;
+
+  it("rate limits public badge lookups per client", async () => {
+    const { app } = await setup({ securityLimits: { verifyMaxRequestsPerIp: 3, verifyWindowMs: 60_000 } });
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      await request(app).get(`/api/badges/${uid}`).expect(404);
+    }
+    const limited = await request(app).get(`/api/badges/${uid}.svg`).expect(429);
+    expect(limited.body.error.code).toBe("VERIFICATION_RATE_LIMITED");
+    expect(Number(limited.headers["retry-after"])).toBeGreaterThanOrEqual(1);
+    // Issuance keeps its own, separate budget.
+    const issue = await request(app).post("/api/badges/issue").send(validIssueRequest);
+    expect(issue.status).not.toBe(429);
+  });
+
+  it("records unexpected errors without request bodies, headers or query strings", async () => {
+    const config = await makeTestConfig();
+    const repository = new InMemoryCertificationRepository();
+    repository.getBadge = () => Promise.reject(new Error("connection terminated unexpectedly"));
+    const entries: unknown[] = [];
+    const app = createApp({
+      config,
+      repository,
+      sourceProvider: new FixtureSourceProvider(),
+      logError: (entry) => entries.push(entry),
+    });
+    const response = await request(app)
+      .get(`/api/badges/${uid}?token=do-not-log`)
+      .set("Cookie", "edusafety_admin=do-not-log")
+      .expect(503);
+    expect(response.body.status).toBe("UNVERIFIED");
+    expect(JSON.stringify(response.body)).not.toContain("connection terminated");
+    expect(entries).toEqual([{
+      method: "GET",
+      path: `/api/badges/${uid}`,
+      name: "Error",
+      message: "connection terminated unexpectedly",
+    }]);
+    expect(JSON.stringify(entries)).not.toContain("do-not-log");
+  });
+
+  it("does not record expected client errors", async () => {
+    const entries: unknown[] = [];
+    const app = createApp({
+      config: await makeTestConfig(),
+      repository: new InMemoryCertificationRepository(),
+      sourceProvider: new FixtureSourceProvider(),
+      logError: (entry) => entries.push(entry),
+    });
+    await request(app).post("/api/badges/issue").send({ repositoryUrl: "x" }).expect(400);
+    await request(app).get("/api/badges/not-a-uid").expect(400);
+    expect(entries).toEqual([]);
+  });
+});

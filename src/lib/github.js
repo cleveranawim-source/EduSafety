@@ -6,15 +6,44 @@ const MAX_FILES = 800
 const MAX_TOTAL_BYTES = 16 * 1024 * 1024
 const CONCURRENCY = 8
 
+// GitHub 이 허용하는 이름만 받는다. 주소의 %2F 를 풀면 'repo/../../다른소유자/다른저장소' 같은 값이 되어
+// API 경로에 그대로 끼워 넣을 때 화면에 보이는 주소와 다른 저장소를 불러올 수 있다 — 심사 대상이 바뀌면 안 된다.
+const OWNER_PATTERN = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/
+const REPO_PATTERN = /^[A-Za-z0-9._-]{1,100}$/
+
+function safeDecode(value) {
+  try {
+    return decodeURIComponent(value)
+  } catch {
+    return null
+  }
+}
+
 export function parseGithubUrl(input) {
   const s = String(input).trim().replace(/[?#].*$/, '').replace(/\.git$/, '').replace(/\/+$/, '')
   if (!s) return null
+  let owner
+  let repo
+  let branch = null
   // 브랜치명은 슬래시를 포함할 수 있다(feature/new-ui) — 나머지 경로를 통째로 후보로 잡고 로드 시 브랜치 목록에 대조한다.
   let m = s.match(/^(?:https?:\/\/)?(?:www\.)?github\.com\/([^/]+)\/([^/]+)(?:\/tree\/(.+))?/i)
-  if (m) return { owner: m[1], repo: decodeURIComponent(m[2]), branch: m[3] ? decodeURIComponent(m[3]) : null }
-  m = s.match(/^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/)
-  if (m) return { owner: m[1], repo: m[2], branch: null }
-  return null
+  if (m) {
+    owner = safeDecode(m[1])
+    repo = safeDecode(m[2])
+    if (m[3]) {
+      branch = safeDecode(m[3])
+      if (branch === null) return null
+    }
+  } else {
+    m = s.match(/^([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+)$/)
+    if (!m) return null
+    owner = m[1]
+    repo = m[2]
+  }
+  if (owner === null || repo === null) return null
+  repo = repo.replace(/\.git$/, '')
+  if (!OWNER_PATTERN.test(owner) || !REPO_PATTERN.test(repo) || repo === '.' || repo === '..') return null
+  return { owner, repo, branch }
 }
 
 async function ghJson(url) {

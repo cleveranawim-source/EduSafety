@@ -294,11 +294,9 @@ export class GitHubClient implements RepositorySourceProvider {
         redirect: "error",
         signal: AbortSignal.timeout(15_000),
       });
-    } catch (error) {
-      throw new GitHubCollectionError(
-        "TEMPORARY_FAILURE",
-        error instanceof Error ? `GitHub 요청 실패: ${error.message}` : "GitHub 요청 실패",
-      );
+    } catch {
+      // 이 문구는 API 응답으로 나간다 — 런타임 내부 오류 문구(호스트·소켓 정보)를 붙이지 않는다.
+      throw new GitHubCollectionError("TEMPORARY_FAILURE", "GitHub에 연결하지 못했습니다. 잠시 후 다시 시도해 주세요.");
     }
 
     if (response.status === 404) {

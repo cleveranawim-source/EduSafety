@@ -207,19 +207,34 @@ describe('비용 집계 (심사 1건 비용 고지)', () => {
   it('응답의 model 이름(날짜 접미·대체 모델)으로 단가를 찾는다', () => {
     expect(priceFor('claude-sonnet-5-20260601').id).toBe('claude-sonnet-5')
     expect(priceFor('claude-fable-5-1').id).toBe('claude-fable-5-1')
+    expect(priceFor('claude-fable-5-2').id).toBe('claude-fable-5-2')
+    expect(priceFor('claude-mythos-5-2').id).toBe('claude-fable-5-2')
+    expect(priceFor('claude-sonnet-5-5').id).toBe('claude-sonnet-5-5')
     expect(priceFor('claude-haiku-4-5-20251001').id).toBe('claude-haiku-4-5')
     expect(priceFor('claude-opus-5-5').id).toBe('claude-opus-5-5')
     expect(priceFor('claude-opus-5').id).toBe('claude-opus-5')
     expect(priceFor(undefined).id).toBe(DEFAULT_MODEL)
     expect(estimateCost({ input_tokens: 1_000_000, output_tokens: 1_000_000 }, 'claude-opus-5-5')).toBeCloseTo(24, 6)
+    expect(estimateCost({ input_tokens: 1_000_000, output_tokens: 1_000_000 }, 'claude-fable-5-2')).toBeCloseTo(48, 6)
+    expect(estimateCost({ input_tokens: 1_000_000, output_tokens: 1_000_000 }, 'claude-fable-5-1')).toBeCloseTo(60, 6)
   })
 
-  it('기본 모델은 Opus 5.5, 목록에서 빠진 예전 선택은 기본으로 옮긴다', () => {
+  it('캐시 읽기 단가는 모델마다 다르다 (Sonnet 5.5 는 Sonnet 5 의 절반)', () => {
+    const cached = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 1_000_000 }
+    expect(estimateCost(cached, 'claude-sonnet-5-5')).toBeCloseTo(0.1, 6)
+    expect(estimateCost(cached, 'claude-sonnet-5')).toBeCloseTo(0.2, 6)
+    expect(estimateCost(cached, 'claude-opus-5-5')).toBeCloseTo(0.2, 6)
+    expect(estimateCost(cached, 'claude-fable-5-2')).toBeCloseTo(0.2, 6)
+  })
+
+  it('기본 모델은 Opus 5.5, 목록에서 빠진 예전 선택은 후속 모델(없으면 기본)로 옮긴다', () => {
     expect(DEFAULT_MODEL).toBe('claude-opus-5-5')
-    expect(MODEL_OPTIONS.map((m) => m.id)).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-1'])
+    expect(MODEL_OPTIONS.map((m) => m.id)).toEqual(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2'])
     expect(MODEL_OPTIONS.every((m) => m.fallbacks)).toBe(true)
     expect(resolveModel('claude-opus-5')).toBe('claude-opus-5-5')
     expect(resolveModel(null)).toBe('claude-opus-5-5')
-    expect(resolveModel('claude-fable-5-1')).toBe('claude-fable-5-1')
+    expect(resolveModel('claude-fable-5-1')).toBe('claude-fable-5-2')
+    expect(resolveModel('claude-fable-5-2')).toBe('claude-fable-5-2')
+    expect(resolveModel('toString')).toBe('claude-opus-5-5')
   })
 })

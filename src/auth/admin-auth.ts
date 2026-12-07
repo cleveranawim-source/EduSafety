@@ -103,7 +103,9 @@ export class AdminAuth {
   ) {}
 
   public async authenticate(username: string, password: string): Promise<boolean> {
-    const usernameMatches = username === this.config.admin.username;
+    // 길이·내용에 따라 비교 시간이 달라지지 않게 해시끼리 비교한다.
+    const digest = (value: string): Buffer => createHash("sha256").update(value, "utf8").digest();
+    const usernameMatches = timingSafeEqual(digest(username), digest(this.config.admin.username));
     const passwordMatches = await verifyPasswordScrypt(password, this.config.admin.passwordScrypt);
     return usernameMatches && passwordMatches;
   }
